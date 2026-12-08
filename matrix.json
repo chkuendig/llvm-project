@@ -1,0 +1,254 @@
+{
+  "base": "701ca26880fde8952b1de202530eafd41baf4e65",
+  "head": "2635e27b27d457e1f02a65d0620a5ca1cfc23da5",
+  "entries": [
+    {
+      "name": "llvm.prefetch.ll",
+      "path": "main-source/llvm.prefetch.ll",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "7397e1a0e7267f3ab5093a1811f00520595b49f6",
+      "sha256": "9c66e174c93c48c89a86da85de261d1a75f44b9c70b38f316d3ab200c8f12600",
+      "runs": [
+        "llc -global-isel=0 -mtriple=amdgpu12.50 < %s | FileCheck --check-prefixes=GCN,GFX1250,GFX1250-SDAG,GL2-ONLY %s",
+        "llc -global-isel=0 -mtriple=amdgpu12.50 -mattr=+safe-smem-prefetch < %s | FileCheck --check-prefixes=GCN,SPREFETCH,GFX1250-SPREFETCH,GFX1250-SPREFETCH-SDAG %s",
+        "llc -global-isel=0 -mtriple=amdgpu12.50 -mattr=+safe-cu-prefetch < %s | FileCheck --check-prefixes=GCN,GFX1250,GFX1250-SDAG,SAFE-CU %s",
+        "llc -global-isel=0 -mtriple=amdgpu12.00 < %s | FileCheck --check-prefixes=GCN,NOSPREFETCH,GFX12-NOSPREFETCH %s",
+        "llc -global-isel=0 -mtriple=amdgpu12.00 -mattr=+safe-smem-prefetch < %s | FileCheck --check-prefixes=GCN,SPREFETCH,GFX12-SPREFETCH,SPREFETCH-SDAG %s",
+        "llc -global-isel=0 -mtriple=amdgpu11.00 < %s | FileCheck --check-prefixes=GCN,NOSPREFETCH,GFX11-NOSPREFETCH %s",
+        "llc -global-isel=1 -mtriple=amdgpu12.50 < %s | FileCheck --check-prefixes=GCN,GFX1250,GFX1250-GISEL,GL2-ONLY %s",
+        "llc -global-isel=1 -mtriple=amdgpu12.50 -mattr=+safe-smem-prefetch < %s | FileCheck --check-prefixes=GCN,SPREFETCH,GFX1250-SPREFETCH,GFX1250-SPREFETCH-GISEL %s",
+        "llc -global-isel=1 -mtriple=amdgpu12.50 -mattr=+safe-cu-prefetch < %s | FileCheck --check-prefixes=GCN,GFX1250,GFX1250-GISEL,SAFE-CU %s",
+        "llc -global-isel=1 -mtriple=amdgpu12.00 < %s | FileCheck --check-prefixes=GCN,NOSPREFETCH,GFX12-NOSPREFETCH %s",
+        "llc -global-isel=1 -mtriple=amdgpu12.00 -mattr=+safe-smem-prefetch < %s | FileCheck --check-prefixes=GCN,SPREFETCH,GFX12-SPREFETCH,SPREFETCH-GISEL %s",
+        "llc -global-isel=1 -mtriple=amdgpu11.00 < %s | FileCheck --check-prefixes=GCN,NOSPREFETCH,GFX11-NOSPREFETCH %s"
+      ]
+    },
+    {
+      "name": "global-saddr-load.ll",
+      "path": "main-source/global-saddr-load.ll",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "e0f8e33765a54ab3d32c37db29167c7b2ec15bb7",
+      "sha256": "acf0f7d906a373e5187e8114fb6b4a67dda3b49d5777d204b13977552577a6cc",
+      "runs": [
+        "llc -mtriple=amdgpu9.00-mesa-mesa3d < %s | FileCheck -check-prefixes=GCN,GFX9 %s",
+        "llc -mtriple=amdgpu10.10-mesa-mesa3d -mattr=+wavefrontsize64 < %s | FileCheck -check-prefixes=GCN,GFX10 %s",
+        "llc -mtriple=amdgpu11.00-mesa-mesa3d -mattr=+real-true16 -mattr=+wavefrontsize64 < %s | FileCheck -check-prefixes=GFX11,GFX11-TRUE16 %s",
+        "llc -mtriple=amdgpu11.00-mesa-mesa3d -mattr=-real-true16 -mattr=+wavefrontsize64 < %s | FileCheck -check-prefixes=GFX11,GFX11-FAKE16 %s",
+        "llc -mtriple=amdgpu12.00-mesa-mesa3d -mattr=+real-true16 -mattr=+wavefrontsize64 < %s | FileCheck -check-prefixes=GFX12,GFX12-SDAG,GFX12-SDAG-TRUE16 %s",
+        "llc -mtriple=amdgpu12.00-mesa-mesa3d -mattr=-real-true16 -mattr=+wavefrontsize64 < %s | FileCheck -check-prefixes=GFX12,GFX12-SDAG,GFX12-SDAG-FAKE16 %s",
+        "llc -global-isel -mtriple=amdgpu12.00-mesa-mesa3d -mattr=+real-true16 -mattr=+wavefrontsize64 < %s | FileCheck -check-prefixes=GFX12,GFX12-GISEL,GFX12-GISEL-TRUE16 %s",
+        "llc -global-isel -mtriple=amdgpu12.00-mesa-mesa3d -mattr=-real-true16 -mattr=+wavefrontsize64 < %s | FileCheck -check-prefixes=GFX12,GFX12-GISEL,GFX12-GISEL-FAKE16 %s"
+      ]
+    },
+    {
+      "name": "scale-offset-smem.ll",
+      "path": "main-source/scale-offset-smem.ll",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "6c7009596e2085b5fc3e0608e04a8a5001723c40",
+      "sha256": "5648d31117af105b2b3bd6d643a05fcb23a92ca4241691a8086bf10e3ccda2f4",
+      "runs": [
+        "llc -mtriple=amdgpu12.50 < %s | FileCheck --check-prefixes=GCN,SDAG %s",
+        "llc -global-isel -mtriple=amdgpu12.50 < %s | FileCheck --check-prefixes=GCN,GISEL %s"
+      ]
+    },
+    {
+      "name": "smrd-gfx10.ll",
+      "path": "main-source/smrd-gfx10.ll",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "04ac5e41dea2b145c1a7fb6270a684eeb98cd9d0",
+      "sha256": "fe91493d5d81b5ebc979003c100ba16108713be28c4ddbbd1f9b07d8493016fa",
+      "runs": [
+        "llc -mtriple=amdgpu10.10 -show-mc-encoding < %s | FileCheck -check-prefixes=GCN,GFX10 %s",
+        "llc -mtriple=amdgpu11.00 -show-mc-encoding < %s | FileCheck -check-prefixes=GCN,GFX11 %s"
+      ]
+    },
+    {
+      "name": "smrd.ll",
+      "path": "main-source/smrd.ll",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "87b130f06a1b13689aea9614b78f913c62e2992f",
+      "sha256": "833050864908a7c6f9558acd033cb27a45c4362418438c4ec68440c59727846e",
+      "runs": [
+        "llc -mtriple=amdgpu6.00  -show-mc-encoding < %s | FileCheck --check-prefixes=SI,GCN,SICIVI,SICI,SIVIGFX9_10 %s",
+        "llc -mtriple=amdgpu7.04 -show-mc-encoding < %s | FileCheck --check-prefixes=CI,GCN,SICIVI,SICI %s",
+        "llc -mtriple=amdgpu8.02   -show-mc-encoding < %s | FileCheck --check-prefixes=VI,GCN,SICIVI,VIGFX9_10,SIVIGFX9_10 %s",
+        "llc -mtriple=amdgpu9.00  -show-mc-encoding < %s | FileCheck --check-prefixes=GFX9_10,GCN,VIGFX9_10,SIVIGFX9_10  %s",
+        "llc -mtriple=amdgpu10.10 -show-mc-encoding < %s | FileCheck --check-prefixes=GFX10,GFX9_10,GCN,VIGFX9_10,SIVIGFX9_10  %s"
+      ]
+    },
+    {
+      "name": "GlobalISel/smrd.ll",
+      "path": "main-source/GlobalISel-smrd.ll",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "f78219a38a44dec70b6687929a2bda7e21e79598",
+      "sha256": "a908b5e1da2c7693b207542601e3f4052692a811e14fa051d74be68d13ba58cd",
+      "runs": [
+        "llc < %s -mtriple=amdgpu6.00 -show-mc-encoding -global-isel | FileCheck --check-prefixes=SI,GCN %s",
+        "llc < %s -mtriple=amdgpu7.04 -show-mc-encoding -global-isel | FileCheck --check-prefixes=CI,GCN,SICIVI %s",
+        "llc < %s -mtriple=amdgpu8.02 -show-mc-encoding -global-isel | FileCheck --check-prefixes=VI,GCN,SICIVI %s",
+        "llc -mtriple=amdgpu9.00 -show-mc-encoding -global-isel < %s | FileCheck --check-prefixes=GFX9_10,GCN,VIGFX9_10,SIVIGFX9_10  %s",
+        "llc -mtriple=amdgpu10.10 -show-mc-encoding -global-isel < %s | FileCheck --check-prefixes=GFX9_10,GCN,VIGFX9_10,SIVIGFX9_10  %s"
+      ]
+    },
+    {
+      "name": "widen-smrd-loads.ll",
+      "path": "main-source/widen-smrd-loads.ll",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "21af7dd8b544d1ebc38de785c3c13443948e2a01",
+      "sha256": "e8c019071207889c465aea2beeda1a8a6458e8bb0131bf7de41f525eb35a9fd2",
+      "runs": [
+        "llc -amdgpu-codegenprepare-widen-constant-loads=0 -mtriple=amdgpu6.00 < %s | FileCheck -enable-var-scope --check-prefix=SI %s",
+        "llc -amdgpu-codegenprepare-widen-constant-loads=0 -mtriple=amdgpu8.02 < %s | FileCheck -enable-var-scope --check-prefix=VI %s",
+        "llc -amdgpu-codegenprepare-widen-constant-loads=0 -mtriple=amdgpu11.00 -mattr=+real-true16 < %s | FileCheck -enable-var-scope --check-prefixes=GFX11,GFX11-TRUE16 %s",
+        "llc -amdgpu-codegenprepare-widen-constant-loads=0 -mtriple=amdgpu11.00 -mattr=-real-true16 < %s | FileCheck -enable-var-scope --check-prefixes=GFX11,GFX11-FAKE16 %s"
+      ]
+    },
+    {
+      "name": "llvm.amdgcn.s.buffer.load.ll",
+      "path": "main-source/llvm.amdgcn.s.buffer.load.ll",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "14079cdeda10c48d0087825d46ddf5b7ea642e59",
+      "sha256": "2a1b5cd922b059e0cdfdb555ed8b9a205126686d16a84ead386d704a5a8c2f78",
+      "runs": [
+        "llc < %s -mtriple=amdgpu6.00 | FileCheck %s -check-prefixes=GFX678910,GFX6789,GFX678,GFX67,GFX6",
+        "llc < %s -mtriple=amdgpu7.01 | FileCheck %s -check-prefixes=GFX678910,GFX6789,GFX78910,GFX678,GFX789,GFX67,GFX78,GFX7",
+        "llc < %s -mtriple=amdgpu8.02 | FileCheck %s -check-prefixes=GFX678910,GFX6789,GFX78910,GFX678,GFX789,GFX8910,GFX78,GFX89,GFX8",
+        "llc < %s -mtriple=amdgpu9.00 | FileCheck %s -check-prefixes=GFX678910,GFX6789,GFX78910,GFX789,GFX8910,GFX89,GFX910,GFX9",
+        "llc < %s -mtriple=amdgpu10.10 | FileCheck %s -check-prefixes=GFX678910,GFX78910,GFX8910,GFX910,GFX10",
+        "llc < %s -mtriple=amdgpu11.00 -amdgpu-enable-vopd=0 | FileCheck %s -check-prefixes=GFX11",
+        "llc < %s -mtriple=amdgpu12.00 -amdgpu-enable-vopd=0 | FileCheck %s -check-prefixes=GFX1200_GFX1250,GFX1200",
+        "llc < %s -mtriple=amdgpu12.50 -amdgpu-enable-vopd=0 -mattr=-wait-xcnt | FileCheck %s -check-prefixes=GFX1200_GFX1250,GFX1250",
+        "llc < %s -global-isel -mtriple=amdgpu12.50 -amdgpu-enable-vopd=0 -mattr=-wait-xcnt | FileCheck %s -check-prefixes=GFX1250-GISEL"
+      ]
+    },
+    {
+      "name": "GlobalISel/llvm.amdgcn.s.buffer.load.ll",
+      "path": "main-source/GlobalISel-llvm.amdgcn.s.buffer.load.ll",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "eaa8fc972ddb31b6916f2e69ece3670b0d06bb31",
+      "sha256": "2748e70f5643b44b1eb803e58271a038fef8ac059bb514f85cd8395b6f578665",
+      "runs": [
+        "llc -global-isel -mtriple=amdgpu6.00-mesa-mesa3d -stop-after=instruction-select -o - %s | FileCheck -check-prefix=GFX6 %s",
+        "llc -global-isel -mtriple=amdgpu7.01-mesa-mesa3d -stop-after=instruction-select -o - %s | FileCheck -check-prefix=GFX7 %s",
+        "llc -global-isel -mtriple=amdgpu8.03-mesa-mesa3d -stop-after=instruction-select -o - %s | FileCheck -check-prefix=GFX8 %s",
+        "llc -global-isel -mtriple=amdgpu12.00-mesa-mesa3d -stop-after=instruction-select -o - %s | FileCheck -check-prefixes=GFX1200_1250,GFX1200 %s",
+        "llc -global-isel -mtriple=amdgpu12.50-mesa-mesa3d -stop-after=instruction-select -o - %s | FileCheck -check-prefixes=GFX1200_1250,GFX1250 %s"
+      ]
+    },
+    {
+      "name": "gfx12_scalar_subword_ptr_s_buffer_loads.ll",
+      "path": "main-source/gfx12_scalar_subword_ptr_s_buffer_loads.ll",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "8cd44ad6ff5e3c0c797e5e9b90edb2dffa13b36c",
+      "sha256": "698f0a76ae6b42b7fb61e6458ba5ddede233a2aa272660f0ae4cacb435d1e750",
+      "runs": [
+        "llc -mtriple=amdgpu12.00-mesa-mesa3d < %s | FileCheck -check-prefixes=GCN,DAG %s",
+        "llc -mtriple=amdgpu12.00-mesa-mesa3d -global-isel=1 < %s | FileCheck -check-prefixes=GCN,GISEL %s"
+      ]
+    },
+    {
+      "name": "GlobalISel/inst-select-load-smrd.mir",
+      "path": "main-source/GlobalISel-inst-select-load-smrd.mir",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "44d82b5e4f0bbc991aa58ed74cf96bc3b8fbf169",
+      "sha256": "c56cd66ae3971f459893970b844cd5423dfb6ac27db7f2872f04ee57a1617528",
+      "runs": [
+        "llc -mtriple=amdgpu6.00 -run-pass=instruction-select %s -o - | FileCheck %s -check-prefixes=GCN,SI,SICI,SIVI",
+        "llc -mtriple=amdgpu7.01 -run-pass=instruction-select %s -o - | FileCheck %s -check-prefixes=GCN,CI,SICI",
+        "llc -mtriple=amdgpu8.03 -run-pass=instruction-select %s -o - | FileCheck %s -check-prefixes=GCN,VI,SIVI",
+        "llc -mtriple=amdgpu9.00 -run-pass=instruction-select %s -o - | FileCheck %s -check-prefixes=GCN,GFX9"
+      ]
+    },
+    {
+      "name": "global_smrd.ll",
+      "path": "main-source/global_smrd.ll",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "cc8a18581853a562bee4f176820e933af4bf633d",
+      "sha256": "69fbca5b31610053625cd7532b2a43a8f028e9f360884d5413d9f6bae7719688",
+      "runs": [
+        "llc -mtriple=amdgpu8.03--amdhsa < %s | FileCheck %s"
+      ]
+    },
+    {
+      "name": "global-smrd-unknown.ll",
+      "path": "main-source/global-smrd-unknown.ll",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "3d421f3e8b0b23eb78709662bdaef6b6fd03efd3",
+      "sha256": "52060103d419132431a24e354e8949fb6e32f7972688734948408a4e05802878",
+      "runs": [
+        "llc -mtriple=amdgpu8.03--amdhsa -memdep-block-scan-limit=1 < %s | FileCheck -enable-var-scope -check-prefix=GCN %s"
+      ]
+    },
+    {
+      "name": "cgp-addressing-modes-smem.ll",
+      "path": "main-source/cgp-addressing-modes-smem.ll",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "4faf912abcccc39cb154f58d0c4c7c17efd16a5c",
+      "sha256": "0a68496aaa08f028b2e40b98c811298048ef3af70b578a492fd1583e2563bd5f",
+      "runs": [
+        "llc -mtriple=amdgpu6.00 < %s | FileCheck %s -check-prefixes=GFX6789,GFX678,GFX689,GFX67,GFX6",
+        "llc -mtriple=amdgpu7.00 < %s | FileCheck %s -check-prefixes=GFX6789,GFX678,GFX67,GFX7",
+        "llc -mtriple=amdgpu8.01 < %s | FileCheck %s -check-prefixes=GFX6789,GFX678,GFX689,GFX89",
+        "llc -mtriple=amdgpu9.00 < %s | FileCheck %s -check-prefixes=GFX6789,GFX689,GFX89,GFX9",
+        "llc -mtriple=amdgpu12.00 < %s | FileCheck %s -check-prefixes=GFX12"
+      ]
+    },
+    {
+      "name": "smrd-unaligned-offset-parts.ll",
+      "path": "head-tests/smrd-unaligned-offset-parts.ll",
+      "commit": "2635e27b27d457e1f02a65d0620a5ca1cfc23da5",
+      "git_blob": "8fa55a7d37b7fa7c1989b6257d547a5184551efe",
+      "sha256": "0f2730cc6f512953929f62a8b0aa30e1fd3b7f5f07ce28845aea3981c1cfc719",
+      "runs": [
+        "llc -mtriple=amdgpu9.00 -global-isel=0 -verify-machineinstrs < %s | FileCheck %s",
+        "llc -mtriple=amdgpu9.00 -global-isel=1 -global-isel-abort=1 -verify-machineinstrs < %s | FileCheck %s",
+        "llc -mtriple=amdgpu10.30 -global-isel=0 -verify-machineinstrs < %s | FileCheck %s",
+        "llc -mtriple=amdgpu10.30 -global-isel=1 -global-isel-abort=1 -verify-machineinstrs < %s | FileCheck %s",
+        "llc -mtriple=amdgpu11.00 -global-isel=0 -verify-machineinstrs < %s | FileCheck %s",
+        "llc -mtriple=amdgpu11.00 -global-isel=1 -global-isel-abort=1 -verify-machineinstrs < %s | FileCheck %s",
+        "llc -mtriple=amdgpu12.00 -global-isel=0 -verify-machineinstrs < %s | FileCheck %s",
+        "llc -mtriple=amdgpu12.00 -global-isel=1 -global-isel-abort=1 -verify-machineinstrs < %s | FileCheck %s"
+      ]
+    },
+    {
+      "name": "smrd-widened-f16-offset.ll",
+      "path": "head-tests/smrd-widened-f16-offset.ll",
+      "commit": "2635e27b27d457e1f02a65d0620a5ca1cfc23da5",
+      "git_blob": "1017f91ec5b959dc2be76c5b6e22f544386ccd7f",
+      "sha256": "7a01cd4fc8e68241fc6f724cba2cca9791d591ebb8a768b518167188e375aa45",
+      "runs": [
+        "llc -mtriple=amdgpu9.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s",
+        "llc -mtriple=amdgpu9.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s",
+        "llc -mtriple=amdgpu10.30 -global-isel=0 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s",
+        "llc -mtriple=amdgpu10.30 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s",
+        "llc -mtriple=amdgpu11.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s",
+        "llc -mtriple=amdgpu11.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s",
+        "llc -mtriple=amdgpu12.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s",
+        "llc -mtriple=amdgpu12.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s"
+      ]
+    },
+    {
+      "name": "GlobalISel/inst-select-load-smrd.mir",
+      "path": "head-tests/GlobalISel-inst-select-load-smrd.mir",
+      "commit": "2635e27b27d457e1f02a65d0620a5ca1cfc23da5",
+      "git_blob": "55c980efeae236f396e82028f9ed081f88fed4a1",
+      "sha256": "32b103ffcfbd6db259413529c028b7948d7d0a0dcc1531b9793b368ab7d4b978",
+      "runs": [
+        "llc -mtriple=amdgpu6.00 -run-pass=instruction-select %s -o - | FileCheck %s -check-prefixes=GCN,SI,SICI,SIVI",
+        "llc -mtriple=amdgpu7.01 -run-pass=instruction-select %s -o - | FileCheck %s -check-prefixes=GCN,CI,SICI",
+        "llc -mtriple=amdgpu8.03 -run-pass=instruction-select %s -o - | FileCheck %s -check-prefixes=GCN,VI,SIVI",
+        "llc -mtriple=amdgpu9.00 -run-pass=instruction-select %s -o - | FileCheck %s -check-prefixes=GCN,GFX9"
+      ]
+    },
+    {
+      "name": "GlobalISel/irtranslator-prefetch.ll",
+      "path": "main-source/GlobalISel-irtranslator-prefetch.ll",
+      "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
+      "git_blob": "a507d8c599305313573c2d893513a257c0f5cf7d",
+      "sha256": "2ebf9cbc89b5cd34e14f1b9367f9e74cad98287c798c6eac5d69b552dc01b324",
+      "runs": [
+        "llc -global-isel -mtriple=amdgpu6.00 -stop-after=ir-translator < %s | FileCheck %s"
+      ]
+    }
+  ]
+}

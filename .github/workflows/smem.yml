@@ -1,0 +1,48 @@
+name: SMEM pinned compiler comparison
+on: [push]
+permissions:
+  contents: read
+jobs:
+  comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      BASE: 701ca26880fde8952b1de202530eafd41baf4e65
+      PATCH: 2635e27b27d457e1f02a65d0620a5ca1cfc23da5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 2635e27b27d457e1f02a65d0620a5ca1cfc23da5
+          path: src
+          fetch-depth: 3
+          sparse-checkout: |
+            llvm
+            cmake
+            third-party
+            libc
+      - name: Configure pinned baseline
+        run: |
+          git -C src checkout --detach "$BASE"
+          python3 -m venv "$RUNNER_TEMP/cmake-env"
+          "$RUNNER_TEMP/cmake-env/bin/pip" install 'cmake==3.31.10'
+          mkdir -p results
+          "$RUNNER_TEMP/cmake-env/bin/cmake" -S src/llvm -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DLLVM_USE_LINKER=lld -DLLVM_TARGETS_TO_BUILD=AMDGPU -DLLVM_ENABLE_ASSERTIONS=ON -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_ENABLE_TERMINFO=OFF -DLLVM_BUILD_TOOLS=ON -DLLVM_INCLUDE_TESTS=ON -DLLVM_PARALLEL_LINK_JOBS=1
+      - name: Build and test baseline
+        run: |
+          ninja -C build -j3 llc FileCheck llvm-config
+          python3 check.py baseline "$BASE"
+      - name: Build and test patch
+        run: |
+          git -C src checkout --detach "$PATCH"
+          ninja -C build -j3 llc FileCheck llvm-config
+          python3 check.py patched "$PATCH"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smem-assembly-diagnostics
+          path: |
+            results/
+            build/CMakeCache.txt
+      - name: Require patched matrix to pass
+        run: python3 -c 'import json; assert all(r["llc"] == r["check"] == 0 for r in json.load(open("results/patched/results.json")))'
