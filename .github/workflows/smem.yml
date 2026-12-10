@@ -1,4 +1,4 @@
-name: SMEM aligned positive control diagnosis
+name: SMEM round two final full AMDGPU lit and focused comparison
 on:
   push:
     branches: [ci/smem-review-validation-20261210]
@@ -9,23 +9,82 @@ concurrency:
   group: smem-pinned-compiler-validation
   cancel-in-progress: false
 jobs:
-  positive:
+  final:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 9878b422fbaf181fd225eba5224f6c4ed2660b71
+          path: src
+          fetch-depth: 4
+          sparse-checkout: |
+            llvm
+            cmake
+            third-party
+            libc
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           run-id: 48489818178
           name: smem-review-compiler-binaries
           path: prior
-      - name: Compare three aligned constructs with the two pinned compilers
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48504626986
+          name: round2-diagnosis
+          path: diagnosis
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48504626986
+          name: round2-patched-lit-tools
+          path: producer
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48510604286
+          name: round2-positive-control
+          path: positive
+      - name: Reconstruct both local source commits and bind all three diffs
         run: |
-          for arm in baseline patched; do mkdir -p "bin/$arm"; tar -C "bin/$arm" -xzf "prior/$arm.tar.gz"; done
-          python3 positive.py
+          python3 prepare.py
+          python3 prepare-final.py
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/cmake-env"
+          "$RUNNER_TEMP/cmake-env/bin/pip" install cmake==3.31.10 psutil==7.0.0
+      - name: Exercise final regression fixtures with the upstream baseline compiler
+        run: |
+          mkdir -p build/bin
+          tar -C build/bin -xzf prior/baseline.tar.gz
+          python3 check.py baseline "$(git -C src rev-parse HEAD)"
+          python3 functions.py baseline
+          python3 f7.py baseline
+      - name: Restore and verify the complete matching patched tool set
+        run: |
+          git -C src checkout --detach "$(python3 -c 'import json; print(json.load(open("matrix-final.json"))["head"])')"
+          tar -xzf producer/patched-lit-tools.tar.gz
+          mkdir -p build/lib
+          python3 verify-final.py restore
+      - name: Run every discovered AMDGPU CodeGen lit test at the final tree
+        run: '"$RUNNER_TEMP/cmake-env/bin/python" suite.py final'
+      - name: Run the final focused compiler, FileCheck and F7 probes
+        run: |
+          python3 check.py patched "$(git -C src rev-parse HEAD)"
+          python3 functions.py patched
+          python3 f7.py patched
+      - name: Recheck generated assembly and every reviewed failing-file RUN
+        run: |
+          mkdir -p results/generated
+          cp src/llvm/test/CodeGen/AMDGPU/smrd-{unaligned-offset-parts,widened-f16-offset}.ll results/generated/
+          python3 src/llvm/utils/update_llc_test_checks.py --llc-binary "$PWD/build/bin/llc" results/generated/*.ll
+          for f in results/generated/*.ll; do cmp "$f" "src/llvm/test/CodeGen/AMDGPU/${f##*/}"; done
+          python3 final-affected.py
+      - name: Verify discovery, feature parity and all result expectations
+        run: python3 verify-final.py results
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: round2-positive-control
+          name: round2-final-validation
           path: results

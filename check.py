@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 arm, commit = sys.argv[1:]
-matrix = json.loads(Path('matrix.json').read_text())
+matrix = json.loads(Path('matrix-final.json').read_text())
 assert arm in ('baseline', 'patched')
 assert commit == matrix['base' if arm == 'baseline' else 'head']
 src = Path('src')

@@ -1,0 +1,15 @@
+tree f500661654d783bd48b231219091f421061ca76f
+parent 62fd13e7f756d341515f216b91a43665d7213d33
+author Christian Kündig <christian@kuendig.info> 1796893535 +0100
+committer Christian Kündig <christian@kuendig.info> 1796893535 +0100
+
+[AMDGPU] Update SMEM address selection coverage across CodeGen
+
+Check the full base address for unaligned dword components, including a
+linker-supplied descriptor offset. Make the positive SGPR-plus-immediate
+tests use dword indices so both selectors keep testing the folded form.
+
+Update the affected AS6, kernarg, PTRADD and GlobalISel expectations.
+Clarify the scope of the native halfword and scalar-buffer controls.
+
+Assisted-by: Codex:GPT-6.2-Astra
