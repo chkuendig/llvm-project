@@ -1,4 +1,4 @@
-name: SMEM round two full AMDGPU lit diagnosis
+name: SMEM aligned positive control diagnosis
 on:
   push:
     branches: [ci/smem-review-validation-20261210]
@@ -9,66 +9,23 @@ concurrency:
   group: smem-pinned-compiler-validation
   cancel-in-progress: false
 jobs:
-  diagnose:
+  positive:
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          ref: 9878b422fbaf181fd225eba5224f6c4ed2660b71
-          path: src
-          fetch-depth: 4
-          sparse-checkout: |
-            llvm
-            cmake
-            third-party
-            libc
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           run-id: 48489818178
           name: smem-review-compiler-binaries
           path: prior
-      - name: Bind both source revisions and the original compiler artifacts
+      - name: Compare three aligned constructs with the two pinned compilers
         run: |
-          python3 prepare.py
-          git -C src checkout --detach 62fd13e7f756d341515f216b91a43665d7213d33
-          for arm in baseline patched; do mkdir "prior/$arm"; tar -C "prior/$arm" -xzf "prior/$arm.tar.gz"; done
-      - name: Configure the native LLVM test site
-        run: |
-          python3 -m venv --system-site-packages "$RUNNER_TEMP/cmake-env"
-          "$RUNNER_TEMP/cmake-env/bin/pip" install cmake==3.31.10 psutil==7.0.0
-          "$RUNNER_TEMP/cmake-env/bin/cmake" -S src/llvm -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DLLVM_USE_LINKER=lld -DLLVM_TARGETS_TO_BUILD=AMDGPU -DLLVM_ENABLE_ASSERTIONS=ON -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_ENABLE_TERMINFO=OFF -DLLVM_BUILD_TOOLS=ON -DLLVM_INCLUDE_TESTS=ON -DLLVM_PARALLEL_LINK_JOBS=1
-      - name: Build suite tools for the patched compiler
-        run: python3 tools.py patched
-      - name: Discover and run the entire patched AMDGPU CodeGen suite
-        run: "$RUNNER_TEMP/cmake-env/bin/python suite.py patched"
-      - name: Capture patched RUN outputs and regeneration candidates
-        run: python3 diagnose.py patched
-      - name: Build matching baseline tools in the same serial slot
-        run: |
-          git -C src checkout --detach 701ca26880fde8952b1de202530eafd41baf4e65
-          python3 tools.py baseline
-      - name: Classify failed paths against baseline and record old code
-        run: |
-          "$RUNNER_TEMP/cmake-env/bin/python" suite.py baseline
-          python3 diagnose.py baseline
+          for arm in baseline patched; do mkdir -p "bin/$arm"; tar -C "bin/$arm" -xzf "prior/$arm.tar.gz"; done
+          python3 positive.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: round2-diagnosis
+          name: round2-positive-control
           path: results
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: round2-patched-lit-tools
-          path: patched-lit-tools.tar.gz
-          compression-level: 0
-      - name: Guard completeness of the diagnostic campaign
-        run: |
-          python3 - <<'PY'
-          import json
-          s=json.load(open('results/patched-lit/summary.json'))
-          assert s['discovery']>5000 and s['counts']['PASS']>5000, s['counts']
-          PY
