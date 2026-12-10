@@ -1,0 +1,1271 @@
+diff --git a/llvm/lib/Target/AMDGPU/AMDGPUGISel.td b/llvm/lib/Target/AMDGPU/AMDGPUGISel.td
+index 446908f92116ba044f59d8c5a60d8619df59fe06..9206cfc49a919b35dd69885a5450aad1b09d058b 100644
+--- a/llvm/lib/Target/AMDGPU/AMDGPUGISel.td
++++ b/llvm/lib/Target/AMDGPU/AMDGPUGISel.td
+@@ -124,22 +124,19 @@ def gi_vop3opsel :
+     GIComplexOperandMatcher<s32, "selectVOP3OpSelMods">,
+     GIComplexPatternEquiv<VOP3OpSel>;
+ 
+-def gi_smrd_imm :
+-    GIComplexOperandMatcher<s64, "selectSmrdImm">,
+-    GIComplexPatternEquiv<SMRDImm>;
++class GISelSMRDAddr<ComplexPattern pattern, string selector> :
++    GIComplexOperandMatcher<s64, selector>, GIComplexPatternEquiv<pattern>;
++def gi_smrd_imm : GISelSMRDAddr<SMRDImm, "selectSmrdImm<false>">;
++def gi_smrd_sgpr : GISelSMRDAddr<SMRDSgpr, "selectSmrdSgpr<false>">;
++def gi_smrd_sgpr_imm : GISelSMRDAddr<SMRDSgprImm, "selectSmrdSgprImm<false>">;
++def gi_smrd_dword_imm : GISelSMRDAddr<SMRDDwordImm, "selectSmrdImm<true>">;
++def gi_smrd_dword_sgpr : GISelSMRDAddr<SMRDDwordSgpr, "selectSmrdSgpr<true>">;
++def gi_smrd_dword_sgpr_imm : GISelSMRDAddr<SMRDDwordSgprImm, "selectSmrdSgprImm<true>">;
+ 
+ def gi_smrd_imm32 :
+     GIComplexOperandMatcher<s64, "selectSmrdImm32">,
+     GIComplexPatternEquiv<SMRDImm32>;
+ 
+-def gi_smrd_sgpr :
+-    GIComplexOperandMatcher<s64, "selectSmrdSgpr">,
+-    GIComplexPatternEquiv<SMRDSgpr>;
+-
+-def gi_smrd_sgpr_imm :
+-    GIComplexOperandMatcher<s64, "selectSmrdSgprImm">,
+-    GIComplexPatternEquiv<SMRDSgprImm>;
+-
+ def gi_flat_offset :
+     GIComplexOperandMatcher<s64, "selectFlatOffset">,
+     GIComplexPatternEquiv<FlatOffset>;
+diff --git a/llvm/lib/Target/AMDGPU/AMDGPUISelDAGToDAG.cpp b/llvm/lib/Target/AMDGPU/AMDGPUISelDAGToDAG.cpp
+index 7ad5e16b0a22d62d4119c36f6603b80254511108..9dce4e2e383a47e1ff307233d5fd81ee68e96049 100644
+--- a/llvm/lib/Target/AMDGPU/AMDGPUISelDAGToDAG.cpp
++++ b/llvm/lib/Target/AMDGPU/AMDGPUISelDAGToDAG.cpp
+@@ -22,6 +22,7 @@
+ #include "SIMachineFunctionInfo.h"
+ #include "llvm/Analysis/UniformityAnalysis.h"
+ #include "llvm/CodeGen/FunctionLoweringInfo.h"
++#include "llvm/CodeGen/SDPatternMatch.h"
+ #include "llvm/CodeGen/SelectionDAG.h"
+ #include "llvm/CodeGen/SelectionDAGISel.h"
+ #include "llvm/CodeGen/SelectionDAGNodes.h"
+@@ -2575,7 +2576,7 @@ bool AMDGPUDAGToDAGISel::SelectScaleOffset(SDNode *N, SDValue &Offset,
+ // offsets available on CI.
+ bool AMDGPUDAGToDAGISel::SelectSMRDOffset(SDNode *N, SDValue ByteOffsetNode,
+                                           SDValue *SOffset, SDValue *Offset,
+-                                          bool Imm32Only, bool IsBuffer,
++                                          bool Imm32Only, SMRDKind Kind,
+                                           bool HasSOffset, int64_t ImmOffset,
+                                           bool *ScaleOffset) const {
+   assert((!SOffset || !Offset) &&
+@@ -2588,30 +2589,20 @@ bool AMDGPUDAGToDAGISel::SelectSMRDOffset(SDNode *N, SDValue ByteOffsetNode,
+                                      true /* IsSMEM */);
+   }
+ 
+-  // Non-buffer dword loads discard the low two bits of each address
+-  // component before adding them. Even if the complete address is aligned,
+-  // folding an unaligned offset can lose a carry into the next dword.
+-  const auto *Load = dyn_cast_or_null<LoadSDNode>(N);
+-  const bool RequireDwordAlignment =
+-      !IsBuffer && Load && Load->getMemoryVT().getStoreSize() >= 4;
+-
++  bool IsBuffer = Kind == SMRDKind::Buffer;
+   ConstantSDNode *C = dyn_cast<ConstantSDNode>(ByteOffsetNode);
+   if (!C) {
+     if (!SOffset)
+       return false;
+ 
++    using namespace SDPatternMatch;
+     SDValue SOff;
+-    if (ByteOffsetNode.getValueType().isScalarInteger() &&
+-        ByteOffsetNode.getValueType().getSizeInBits() == 32)
+-      SOff = ByteOffsetNode;
+-    else if (ByteOffsetNode.getOpcode() == ISD::ZERO_EXTEND &&
+-             ByteOffsetNode.getOperand(0).getValueType().getSizeInBits() == 32)
+-      SOff = ByteOffsetNode.getOperand(0);
+-    else
++    if (!sd_match(ByteOffsetNode,
++                  m_ZExtOrSelf(m_SpecificVT(MVT::i32, m_Value(SOff)))))
+       return false;
+ 
+     // A scaled offset is already a multiple of the access size.
+-    if (RequireDwordAlignment && !(ScaleOffset && *ScaleOffset) &&
++    if (Kind == SMRDKind::NonBufferDword && !(ScaleOffset && *ScaleOffset) &&
+         CurDAG->computeKnownBits(SOff).countMinTrailingZeros() < 2)
+       return false;
+ 
+@@ -2624,7 +2615,7 @@ bool AMDGPUDAGToDAGISel::SelectSMRDOffset(SDNode *N, SDValue ByteOffsetNode,
+   // GFX9 and GFX10 have signed byte immediate offsets. The immediate
+   // offset for S_BUFFER instructions is unsigned.
+   int64_t ByteOffset = IsBuffer ? C->getZExtValue() : C->getSExtValue();
+-  if (RequireDwordAlignment && !isAligned(Align(4), ByteOffset))
++  if (Kind == SMRDKind::NonBufferDword && !isAligned(Align(4), ByteOffset))
+     return false;
+   std::optional<int64_t> EncodedOffset = AMDGPU::getSMRDEncodedOffset(
+       *Subtarget, ByteOffset, IsBuffer, HasSOffset);
+@@ -2687,21 +2678,21 @@ SDValue AMDGPUDAGToDAGISel::Expand32BitAddress(SDValue Addr) const {
+ bool AMDGPUDAGToDAGISel::SelectSMRDBaseOffset(SDNode *N, SDValue Addr,
+                                               SDValue &SBase, SDValue *SOffset,
+                                               SDValue *Offset, bool Imm32Only,
+-                                              bool IsBuffer, bool HasSOffset,
++                                              SMRDKind Kind, bool HasSOffset,
+                                               int64_t ImmOffset,
+                                               bool *ScaleOffset) const {
+   if (SOffset && Offset) {
+-    assert(!Imm32Only && !IsBuffer);
++    assert(!Imm32Only && Kind != SMRDKind::Buffer);
+     SDValue B;
+ 
+-    if (!SelectSMRDBaseOffset(N, Addr, B, nullptr, Offset, false, false, true))
++    if (!SelectSMRDBaseOffset(N, Addr, B, nullptr, Offset, false, Kind, true))
+       return false;
+ 
+     int64_t ImmOff = 0;
+     if (ConstantSDNode *C = dyn_cast<ConstantSDNode>(*Offset))
+       ImmOff = C->getSExtValue();
+ 
+-    return SelectSMRDBaseOffset(N, B, SBase, SOffset, nullptr, false, false,
++    return SelectSMRDBaseOffset(N, B, SBase, SOffset, nullptr, false, Kind,
+                                 true, ImmOff, ScaleOffset);
+   }
+ 
+@@ -2722,12 +2713,12 @@ bool AMDGPUDAGToDAGISel::SelectSMRDBaseOffset(SDNode *N, SDValue Addr,
+   if (!N0 || !N1)
+     return false;
+ 
+-  if (SelectSMRDOffset(N, N1, SOffset, Offset, Imm32Only, IsBuffer, HasSOffset,
++  if (SelectSMRDOffset(N, N1, SOffset, Offset, Imm32Only, Kind, HasSOffset,
+                        ImmOffset, ScaleOffset)) {
+     SBase = N0;
+     return true;
+   }
+-  if (SelectSMRDOffset(N, N0, SOffset, Offset, Imm32Only, IsBuffer, HasSOffset,
++  if (SelectSMRDOffset(N, N0, SOffset, Offset, Imm32Only, Kind, HasSOffset,
+                        ImmOffset, ScaleOffset)) {
+     SBase = N1;
+     return true;
+@@ -2737,9 +2728,10 @@ bool AMDGPUDAGToDAGISel::SelectSMRDBaseOffset(SDNode *N, SDValue Addr,
+ 
+ bool AMDGPUDAGToDAGISel::SelectSMRD(SDNode *N, SDValue Addr, SDValue &SBase,
+                                     SDValue *SOffset, SDValue *Offset,
+-                                    bool Imm32Only, bool *ScaleOffset) const {
+-  if (SelectSMRDBaseOffset(N, Addr, SBase, SOffset, Offset, Imm32Only,
+-                           /* IsBuffer */ false, /* HasSOffset */ false,
++                                    SMRDKind Kind, bool Imm32Only,
++                                    bool *ScaleOffset) const {
++  if (SelectSMRDBaseOffset(N, Addr, SBase, SOffset, Offset, Imm32Only, Kind,
++                           /* HasSOffset */ false,
+                            /* ImmOffset */ 0, ScaleOffset)) {
+     SBase = Expand32BitAddress(SBase);
+     return true;
+@@ -2754,36 +2746,19 @@ bool AMDGPUDAGToDAGISel::SelectSMRD(SDNode *N, SDValue Addr, SDValue &SBase,
+   return false;
+ }
+ 
+-bool AMDGPUDAGToDAGISel::SelectSMRDImm(SDNode *N, SDValue Addr, SDValue &SBase,
+-                                       SDValue &Offset) const {
+-  return SelectSMRD(N, Addr, SBase, /* SOffset */ nullptr, &Offset);
+-}
+-
+ bool AMDGPUDAGToDAGISel::SelectSMRDImm32(SDValue Addr, SDValue &SBase,
+                                          SDValue &Offset) const {
+   assert(Subtarget->getGeneration() == AMDGPUSubtarget::SEA_ISLANDS);
+   return SelectSMRD(/* N */ nullptr, Addr, SBase, /* SOffset */ nullptr,
+-                    &Offset, /* Imm32Only */ true);
+-}
+-
+-bool AMDGPUDAGToDAGISel::SelectSMRDSgpr(SDNode *N, SDValue Addr, SDValue &SBase,
+-                                        SDValue &SOffset, SDValue &CPol) const {
+-  bool ScaleOffset;
+-  if (!SelectSMRD(N, Addr, SBase, &SOffset, /* Offset */ nullptr,
+-                  /* Imm32Only */ false, &ScaleOffset))
+-    return false;
+-
+-  CPol = CurDAG->getTargetConstant(ScaleOffset ? AMDGPU::CPol::SCAL : 0,
+-                                   SDLoc(N), MVT::i32);
+-  return true;
++                    &Offset, SMRDKind::NonBufferDword, /*Imm32Only=*/true);
+ }
+ 
+-bool AMDGPUDAGToDAGISel::SelectSMRDSgprImm(SDNode *N, SDValue Addr,
+-                                           SDValue &SBase, SDValue &SOffset,
+-                                           SDValue &Offset,
+-                                           SDValue &CPol) const {
++bool AMDGPUDAGToDAGISel::SelectSMRDSgpr(SMRDKind Kind, SDNode *N, SDValue Addr,
++                                        SDValue &SBase, SDValue &SOffset,
++                                        SDValue *Offset, SDValue &CPol) const {
+   bool ScaleOffset;
+-  if (!SelectSMRD(N, Addr, SBase, &SOffset, &Offset, false, &ScaleOffset))
++  if (!SelectSMRD(N, Addr, SBase, &SOffset, Offset, Kind, /*Imm32Only=*/false,
++                  &ScaleOffset))
+     return false;
+ 
+   CPol = CurDAG->getTargetConstant(ScaleOffset ? AMDGPU::CPol::SCAL : 0,
+@@ -2793,14 +2768,14 @@ bool AMDGPUDAGToDAGISel::SelectSMRDSgprImm(SDNode *N, SDValue Addr,
+ 
+ bool AMDGPUDAGToDAGISel::SelectSMRDBufferImm(SDValue N, SDValue &Offset) const {
+   return SelectSMRDOffset(/* N */ nullptr, N, /* SOffset */ nullptr, &Offset,
+-                          /* Imm32Only */ false, /* IsBuffer */ true);
++                          /* Imm32Only */ false, SMRDKind::Buffer);
+ }
+ 
+ bool AMDGPUDAGToDAGISel::SelectSMRDBufferImm32(SDValue N,
+                                                SDValue &Offset) const {
+   assert(Subtarget->getGeneration() == AMDGPUSubtarget::SEA_ISLANDS);
+   return SelectSMRDOffset(/* N */ nullptr, N, /* SOffset */ nullptr, &Offset,
+-                          /* Imm32Only */ true, /* IsBuffer */ true);
++                          /* Imm32Only */ true, SMRDKind::Buffer);
+ }
+ 
+ bool AMDGPUDAGToDAGISel::SelectSMRDBufferSgprImm(SDValue N, SDValue &SOffset,
+@@ -2810,7 +2785,7 @@ bool AMDGPUDAGToDAGISel::SelectSMRDBufferSgprImm(SDValue N, SDValue &SOffset,
+   return N.getValueType() == MVT::i32 &&
+          SelectSMRDBaseOffset(/* N */ nullptr, N, /* SBase */ SOffset,
+                               /* SOffset*/ nullptr, &Offset,
+-                              /* Imm32Only */ false, /* IsBuffer */ true);
++                              /* Imm32Only */ false, SMRDKind::Buffer);
+ }
+ 
+ bool AMDGPUDAGToDAGISel::SelectMOVRELOffset(SDValue Index,
+diff --git a/llvm/lib/Target/AMDGPU/AMDGPUISelDAGToDAG.h b/llvm/lib/Target/AMDGPU/AMDGPUISelDAGToDAG.h
+index 3f81bd53d38b838755f03175e878837650430e1a..ef1de1db0df4773a43a2e1154dc79b4cffff770d 100644
+--- a/llvm/lib/Target/AMDGPU/AMDGPUISelDAGToDAG.h
++++ b/llvm/lib/Target/AMDGPU/AMDGPUISelDAGToDAG.h
+@@ -190,30 +190,40 @@ private:
+                            SDValue &SAddr, SDValue &Offset,
+                            SDValue &CPol) const;
+ 
++  enum class SMRDKind { NonBuffer, NonBufferDword, Buffer };
+   bool SelectSMRDOffset(SDNode *N, SDValue ByteOffsetNode, SDValue *SOffset,
+-                        SDValue *Offset, bool Imm32Only = false,
+-                        bool IsBuffer = false, bool HasSOffset = false,
+-                        int64_t ImmOffset = 0,
++                        SDValue *Offset, bool Imm32Only, SMRDKind Kind,
++                        bool HasSOffset = false, int64_t ImmOffset = 0,
+                         bool *ScaleOffset = nullptr) const;
+   SDValue Expand32BitAddress(SDValue Addr) const;
+   bool SelectSMRDBaseOffset(SDNode *N, SDValue Addr, SDValue &SBase,
+-                            SDValue *SOffset, SDValue *Offset,
+-                            bool Imm32Only = false, bool IsBuffer = false,
+-                            bool HasSOffset = false, int64_t ImmOffset = 0,
++                            SDValue *SOffset, SDValue *Offset, bool Imm32Only,
++                            SMRDKind Kind, bool HasSOffset = false,
++                            int64_t ImmOffset = 0,
+                             bool *ScaleOffset = nullptr) const;
+   bool SelectSMRD(SDNode *N, SDValue Addr, SDValue &SBase, SDValue *SOffset,
+-                  SDValue *Offset, bool Imm32Only = false,
++                  SDValue *Offset, SMRDKind Kind, bool Imm32Only = false,
+                   bool *ScaleOffset = nullptr) const;
+-  bool SelectSMRDImm(SDNode *N, SDValue Addr, SDValue &SBase,
+-                     SDValue &Offset) const;
++  template <SMRDKind Kind>
++  bool SelectSMRDImm(SDValue Addr, SDValue &SBase, SDValue &Offset) const {
++    return SelectSMRD(nullptr, Addr, SBase, nullptr, &Offset, Kind);
++  }
+   bool SelectSMRDImm32(SDValue Addr, SDValue &SBase, SDValue &Offset) const;
+   bool SelectScaleOffset(SDNode *N, SDValue &Offset, bool IsSigned,
+                          bool IsSMEM = false) const;
++  bool SelectSMRDSgpr(SMRDKind Kind, SDNode *N, SDValue Addr, SDValue &SBase,
++                      SDValue &SOffset, SDValue *Offset, SDValue &CPol) const;
++  template <SMRDKind Kind>
+   bool SelectSMRDSgpr(SDNode *N, SDValue Addr, SDValue &SBase, SDValue &SOffset,
+-                      SDValue &CPol) const;
++                      SDValue &CPol) const {
++    return SelectSMRDSgpr(Kind, N, Addr, SBase, SOffset, nullptr, CPol);
++  }
++  template <SMRDKind Kind>
+   bool SelectSMRDSgprImm(SDNode *N, SDValue Addr, SDValue &SBase,
+                          SDValue &SOffset, SDValue &Offset,
+-                         SDValue &CPol) const;
++                         SDValue &CPol) const {
++    return SelectSMRDSgpr(Kind, N, Addr, SBase, SOffset, &Offset, CPol);
++  }
+   bool SelectSMRDBufferImm(SDValue N, SDValue &Offset) const;
+   bool SelectSMRDBufferImm32(SDValue N, SDValue &Offset) const;
+   bool SelectSMRDBufferSgprImm(SDValue N, SDValue &SOffset,
+diff --git a/llvm/lib/Target/AMDGPU/AMDGPUInstructionSelector.cpp b/llvm/lib/Target/AMDGPU/AMDGPUInstructionSelector.cpp
+index 0fc7f9f2dc512ee5b98475ff3a00102d0241b947..2abe296337cdf8065e7a104574f4695f4415ad96 100644
+--- a/llvm/lib/Target/AMDGPU/AMDGPUInstructionSelector.cpp
++++ b/llvm/lib/Target/AMDGPU/AMDGPUInstructionSelector.cpp
+@@ -5995,11 +5995,9 @@ bool AMDGPUInstructionSelector::selectScaleOffset(MachineOperand &Root,
+   return true;
+ }
+ 
+-bool AMDGPUInstructionSelector::selectSmrdOffset(MachineOperand &Root,
+-                                                 Register &Base,
+-                                                 Register *SOffset,
+-                                                 int64_t *Offset,
+-                                                 bool *ScaleOffset) const {
++bool AMDGPUInstructionSelector::selectSmrdOffset(
++    MachineOperand &Root, Register &Base, Register *SOffset, int64_t *Offset,
++    bool *ScaleOffset, bool RequireDwordAlignment) const {
+   MachineInstr *MI = Root.getParent();
+   MachineBasicBlock *MBB = MI->getParent();
+ 
+@@ -6017,12 +6015,6 @@ bool AMDGPUInstructionSelector::selectSmrdOffset(MachineOperand &Root,
+   if (ScaleOffset)
+     *ScaleOffset = false;
+ 
+-  // Only constrain dword and wider loads. Prefetch has an unknown memory
+-  // size, and native sub-dword loads have different alignment requirements.
+-  const bool RequireDwordAlignment =
+-      isa<GAnyLoad>(MI) && MI->hasOneMemOperand() &&
+-      (*MI->memoperands_begin())->getSize().hasValue() &&
+-      (*MI->memoperands_begin())->getSize().getValue() >= 4;
+   if (RequireDwordAlignment && !isAligned(Align(4), GEPI.Imm))
+     return false;
+ 
+@@ -6103,12 +6095,13 @@ bool AMDGPUInstructionSelector::selectSmrdOffset(MachineOperand &Root,
+   return false;
+ }
+ 
++template <bool RequireDwordAlignment>
+ InstructionSelector::ComplexRendererFns
+ AMDGPUInstructionSelector::selectSmrdImm(MachineOperand &Root) const {
+   Register Base;
+   int64_t Offset;
+   if (!selectSmrdOffset(Root, Base, /* SOffset= */ nullptr, &Offset,
+-                        /* ScaleOffset */ nullptr))
++                        /* ScaleOffset */ nullptr, RequireDwordAlignment))
+     return std::nullopt;
+ 
+   return {{[=](MachineInstrBuilder &MIB) { MIB.addReg(Base); },
+@@ -6136,12 +6129,13 @@ AMDGPUInstructionSelector::selectSmrdImm32(MachineOperand &Root) const {
+   }};
+ }
+ 
++template <bool RequireDwordAlignment>
+ InstructionSelector::ComplexRendererFns
+ AMDGPUInstructionSelector::selectSmrdSgpr(MachineOperand &Root) const {
+   Register Base, SOffset;
+   bool ScaleOffset;
+   if (!selectSmrdOffset(Root, Base, &SOffset, /* Offset= */ nullptr,
+-                        &ScaleOffset))
++                        &ScaleOffset, RequireDwordAlignment))
+     return std::nullopt;
+ 
+   unsigned CPol = ScaleOffset ? AMDGPU::CPol::SCAL : 0;
+@@ -6150,12 +6144,14 @@ AMDGPUInstructionSelector::selectSmrdSgpr(MachineOperand &Root) const {
+            [=](MachineInstrBuilder &MIB) { MIB.addImm(CPol); }}};
+ }
+ 
++template <bool RequireDwordAlignment>
+ InstructionSelector::ComplexRendererFns
+ AMDGPUInstructionSelector::selectSmrdSgprImm(MachineOperand &Root) const {
+   Register Base, SOffset;
+   int64_t Offset;
+   bool ScaleOffset;
+-  if (!selectSmrdOffset(Root, Base, &SOffset, &Offset, &ScaleOffset))
++  if (!selectSmrdOffset(Root, Base, &SOffset, &Offset, &ScaleOffset,
++                        RequireDwordAlignment))
+     return std::nullopt;
+ 
+   unsigned CPol = ScaleOffset ? AMDGPU::CPol::SCAL : 0;
+diff --git a/llvm/lib/Target/AMDGPU/AMDGPUInstructionSelector.h b/llvm/lib/Target/AMDGPU/AMDGPUInstructionSelector.h
+index 50f2381ede642dc5978cd9367182233d6f55c322..ff4674bb67f77855134ceac760db2b789698c3de 100644
+--- a/llvm/lib/Target/AMDGPU/AMDGPUInstructionSelector.h
++++ b/llvm/lib/Target/AMDGPU/AMDGPUInstructionSelector.h
+@@ -246,13 +246,17 @@ private:
+   bool selectScaleOffset(MachineOperand &Root, Register &Offset, bool IsSigned,
+                          bool IsSMEM = false) const;
+   bool selectSmrdOffset(MachineOperand &Root, Register &Base, Register *SOffset,
+-                        int64_t *Offset, bool *ScaleOffset) const;
++                        int64_t *Offset, bool *ScaleOffset,
++                        bool RequireDwordAlignment) const;
++  template <bool RequireDwordAlignment>
+   InstructionSelector::ComplexRendererFns
+   selectSmrdImm(MachineOperand &Root) const;
+   InstructionSelector::ComplexRendererFns
+   selectSmrdImm32(MachineOperand &Root) const;
++  template <bool RequireDwordAlignment>
+   InstructionSelector::ComplexRendererFns
+   selectSmrdSgpr(MachineOperand &Root) const;
++  template <bool RequireDwordAlignment>
+   InstructionSelector::ComplexRendererFns
+   selectSmrdSgprImm(MachineOperand &Root) const;
+ 
+diff --git a/llvm/lib/Target/AMDGPU/SMInstructions.td b/llvm/lib/Target/AMDGPU/SMInstructions.td
+index 142fa16045c510fa843475b89ed59f76a5b4a942..855f1c1db53068f51d2bf4f36443a0203bae2b83 100644
+--- a/llvm/lib/Target/AMDGPU/SMInstructions.td
++++ b/llvm/lib/Target/AMDGPU/SMInstructions.td
+@@ -878,12 +878,19 @@ def smrd_prefetch : PatFrag <(ops node:$ptr, node:$rw, node:$loc, node:$type),
+   }];
+ }
+ 
+-def SMRDImm32       : ComplexPattern<iPTR, 2, "SelectSMRDImm32">;
+-let WantsRoot = true in {
+-  def SMRDImm         : ComplexPattern<iPTR, 2, "SelectSMRDImm">;
+-  def SMRDSgpr        : ComplexPattern<iPTR, 3, "SelectSMRDSgpr", [], [], -3>;
+-  def SMRDSgprImm     : ComplexPattern<iPTR, 4, "SelectSMRDSgprImm", [], []>;
++// For dword and wider non-buffer loads, preserve carries from the low two
++// address bits by folding only dword-aligned offset parts.
++multiclass SMRDAddrPatterns<string kind> {
++  defvar arg = "<SMRDKind::" # kind # ">";
++  def Imm : ComplexPattern<iPTR, 2, "SelectSMRDImm" # arg>;
++  let WantsRoot = true in {
++    def Sgpr : ComplexPattern<iPTR, 3, "SelectSMRDSgpr" # arg, [], [], -3>;
++    def SgprImm : ComplexPattern<iPTR, 4, "SelectSMRDSgprImm" # arg>;
++  }
+ }
++defm SMRD : SMRDAddrPatterns<"NonBuffer">;
++defm SMRDDword : SMRDAddrPatterns<"NonBufferDword">;
++def SMRDImm32       : ComplexPattern<iPTR, 2, "SelectSMRDImm32">;
+ def SMRDBufferImm   : ComplexPattern<iPTR, 1, "SelectSMRDBufferImm">;
+ def SMRDBufferImm32 : ComplexPattern<iPTR, 1, "SelectSMRDBufferImm32">;
+ def SMRDBufferSgprImm : ComplexPattern<iPTR, 2, "SelectSMRDBufferSgprImm">;
+@@ -907,7 +914,7 @@ multiclass SMRD_Patterns <string Instr, ValueType vt, PatFrag frag,
+                           bit immci = true, string suffix = ""> {
+   // 1. IMM offset
+   def : GCNPat <
+-    (frag (SMRDImm i64:$sbase, i32:$offset)),
++    (frag (SMRDDwordImm i64:$sbase, i32:$offset)),
+     (vt (!cast<SM_Pseudo>(Instr#"_IMM"#suffix) $sbase, $offset, 0))>;
+ 
+   // 2. 32-bit IMM offset on CI
+@@ -919,19 +926,19 @@ multiclass SMRD_Patterns <string Instr, ValueType vt, PatFrag frag,
+ 
+   // 3. SGPR offset
+   def : GCNPat <
+-    (frag (SMRDSgpr i64:$sbase, i32:$soffset)),
++    (frag (SMRDDwordSgpr i64:$sbase, i32:$soffset)),
+     (vt (!cast<SM_Pseudo>(Instr#"_SGPR"#suffix) $sbase, $soffset, 0))> {
+     let SubtargetPredicate = isNotGFX9Plus;
+   }
+   def : GCNPat <
+-    (frag (SMRDSgpr i64:$sbase, i32:$soffset, CPol:$cpol)),
++    (frag (SMRDDwordSgpr i64:$sbase, i32:$soffset, CPol:$cpol)),
+     (vt (!cast<SM_Pseudo>(Instr#"_SGPR_IMM"#suffix) $sbase, $soffset, 0, $cpol))> {
+     let SubtargetPredicate = isGFX9Plus;
+   }
+ 
+   // 4. SGPR+IMM offset
+   def : GCNPat <
+-    (frag (SMRDSgprImm i64:$sbase, i32:$soffset, i32:$offset, CPol:$cpol)),
++    (frag (SMRDDwordSgprImm i64:$sbase, i32:$soffset, i32:$offset, CPol:$cpol)),
+     (vt (!cast<SM_Pseudo>(Instr#"_SGPR_IMM"#suffix) $sbase, $soffset, $offset, $cpol))> {
+     let SubtargetPredicate = isGFX9Plus;
+   }
+diff --git a/llvm/test/CodeGen/AMDGPU/smrd-unaligned-offset-parts.ll b/llvm/test/CodeGen/AMDGPU/smrd-unaligned-offset-parts.ll
+index 8fa55a7d37b7fa7c1989b6257d547a5184551efe..bf5be30807e959599a189db2389a752567fb8795 100644
+--- a/llvm/test/CodeGen/AMDGPU/smrd-unaligned-offset-parts.ll
++++ b/llvm/test/CodeGen/AMDGPU/smrd-unaligned-offset-parts.ll
+@@ -1,26 +1,170 @@
+-; RUN: llc -mtriple=amdgpu9.00 -global-isel=0 -verify-machineinstrs < %s | FileCheck %s
+-; RUN: llc -mtriple=amdgpu9.00 -global-isel=1 -global-isel-abort=1 -verify-machineinstrs < %s | FileCheck %s
+-; RUN: llc -mtriple=amdgpu10.30 -global-isel=0 -verify-machineinstrs < %s | FileCheck %s
+-; RUN: llc -mtriple=amdgpu10.30 -global-isel=1 -global-isel-abort=1 -verify-machineinstrs < %s | FileCheck %s
+-; RUN: llc -mtriple=amdgpu11.00 -global-isel=0 -verify-machineinstrs < %s | FileCheck %s
+-; RUN: llc -mtriple=amdgpu11.00 -global-isel=1 -global-isel-abort=1 -verify-machineinstrs < %s | FileCheck %s
+-; RUN: llc -mtriple=amdgpu12.00 -global-isel=0 -verify-machineinstrs < %s | FileCheck %s
+-; RUN: llc -mtriple=amdgpu12.00 -global-isel=1 -global-isel-abort=1 -verify-machineinstrs < %s | FileCheck %s
++; NOTE: Assertions have been autogenerated by utils/update_llc_test_checks.py UTC_ARGS: --version 6
++; RUN: llc -mtriple=amdgpu9.00 -global-isel=0 < %s | FileCheck %s --check-prefixes=GFX9-10,GFX9-10-SDAG,GFX9-SDAG
++; RUN: llc -mtriple=amdgpu9.00 -global-isel=1 -global-isel-abort=1 < %s | FileCheck %s --check-prefixes=GFX9-10,GFX9-10-GISEL,GFX9-GISEL
++; RUN: llc -mtriple=amdgpu10.30 -global-isel=0 < %s | FileCheck %s --check-prefixes=GFX9-10,GFX9-10-SDAG,GFX10-SDAG
++; RUN: llc -mtriple=amdgpu10.30 -global-isel=1 -global-isel-abort=1 < %s | FileCheck %s --check-prefixes=GFX9-10,GFX9-10-GISEL,GFX10-GISEL
++; RUN: llc -mtriple=amdgpu11.00 -global-isel=0 < %s | FileCheck %s --check-prefixes=GFX11,GFX11-SDAG
++; RUN: llc -mtriple=amdgpu11.00 -global-isel=1 -global-isel-abort=1 < %s | FileCheck %s --check-prefixes=GFX11,GFX11-GISEL
++; RUN: llc -mtriple=amdgpu12.00 -global-isel=0 < %s | FileCheck %s --check-prefixes=GFX12,GFX12-SDAG
++; RUN: llc -mtriple=amdgpu12.00 -global-isel=1 -global-isel-abort=1 < %s | FileCheck %s --check-prefixes=GFX12,GFX12-GISEL
+ 
+-; SMEM loads drop the low bits of the SOFFSET register and of the immediate
+-; offset below the access granularity instead of adding the exact byte sum.
+-; A dword-aligned address must therefore not be split into SBASE + SOFFSET +
+-; imm where an offset part may be unaligned.
++; Ordinary uniform global loads can select non-buffer SMEM. The IR alignment
++; applies to the complete address. Folding an offset with unknown low bits
++; into a dword load can lose a carry from those bits.
+ 
+ ; Address base + zext(idx + 2) + 2 is dword-aligned for a dword-aligned base and idx, but
+ ; neither the SGPR part (idx + 2) nor the immediate (2) is. Selecting
+ ; "s_load_dword sX, s[base], s(idx+2) offset:0x2" loads the dword below the
+ ; addressed one.
+-; CHECK-LABEL: unaligned_soffset_and_imm:
+-; CHECK: s_add{{.*}}
+-; CHECK: s_load_{{dword|b32}} s{{[0-9]+}}, s[{{[0-9]+:[0-9]+}}], 0x0{{$}}
+-; CHECK: global_store_{{dword|b32}}
+ define amdgpu_kernel void @unaligned_soffset_and_imm(ptr addrspace(1) %data, i32 %idx, ptr addrspace(1) %out) {
++; GFX9-SDAG-LABEL: unaligned_soffset_and_imm:
++; GFX9-SDAG:       ; %bb.0:
++; GFX9-SDAG-NEXT:    s_load_dword s6, s[4:5], 0x2c
++; GFX9-SDAG-NEXT:    s_load_dwordx2 s[0:1], s[4:5], 0x24
++; GFX9-SDAG-NEXT:    s_load_dwordx2 s[2:3], s[4:5], 0x34
++; GFX9-SDAG-NEXT:    v_mov_b32_e32 v0, 0
++; GFX9-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-SDAG-NEXT:    s_add_i32 s6, s6, 2
++; GFX9-SDAG-NEXT:    s_add_u32 s0, s0, s6
++; GFX9-SDAG-NEXT:    s_addc_u32 s1, s1, 0
++; GFX9-SDAG-NEXT:    s_add_u32 s0, s0, 2
++; GFX9-SDAG-NEXT:    s_addc_u32 s1, s1, 0
++; GFX9-SDAG-NEXT:    s_load_dword s0, s[0:1], 0x0
++; GFX9-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-SDAG-NEXT:    v_mov_b32_e32 v1, s0
++; GFX9-SDAG-NEXT:    global_store_dword v0, v1, s[2:3]
++; GFX9-SDAG-NEXT:    s_endpgm
++;
++; GFX9-GISEL-LABEL: unaligned_soffset_and_imm:
++; GFX9-GISEL:       ; %bb.0:
++; GFX9-GISEL-NEXT:    s_load_dword s6, s[4:5], 0x2c
++; GFX9-GISEL-NEXT:    s_load_dwordx2 s[0:1], s[4:5], 0x24
++; GFX9-GISEL-NEXT:    s_load_dwordx2 s[2:3], s[4:5], 0x34
++; GFX9-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX9-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-GISEL-NEXT:    s_add_i32 s6, s6, 2
++; GFX9-GISEL-NEXT:    s_add_u32 s0, s0, s6
++; GFX9-GISEL-NEXT:    s_addc_u32 s1, s1, 0
++; GFX9-GISEL-NEXT:    s_add_u32 s0, s0, 2
++; GFX9-GISEL-NEXT:    s_addc_u32 s1, s1, 0
++; GFX9-GISEL-NEXT:    s_load_dword s0, s[0:1], 0x0
++; GFX9-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX9-GISEL-NEXT:    global_store_dword v1, v0, s[2:3]
++; GFX9-GISEL-NEXT:    s_endpgm
++;
++; GFX10-SDAG-LABEL: unaligned_soffset_and_imm:
++; GFX10-SDAG:       ; %bb.0:
++; GFX10-SDAG-NEXT:    s_clause 0x2
++; GFX10-SDAG-NEXT:    s_load_dword s6, s[4:5], 0x2c
++; GFX10-SDAG-NEXT:    s_load_dwordx2 s[0:1], s[4:5], 0x24
++; GFX10-SDAG-NEXT:    s_load_dwordx2 s[2:3], s[4:5], 0x34
++; GFX10-SDAG-NEXT:    v_mov_b32_e32 v0, 0
++; GFX10-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-SDAG-NEXT:    s_add_i32 s6, s6, 2
++; GFX10-SDAG-NEXT:    s_add_u32 s0, s0, s6
++; GFX10-SDAG-NEXT:    s_addc_u32 s1, s1, 0
++; GFX10-SDAG-NEXT:    s_add_u32 s0, s0, 2
++; GFX10-SDAG-NEXT:    s_addc_u32 s1, s1, 0
++; GFX10-SDAG-NEXT:    s_load_dword s0, s[0:1], 0x0
++; GFX10-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-SDAG-NEXT:    v_mov_b32_e32 v1, s0
++; GFX10-SDAG-NEXT:    global_store_dword v0, v1, s[2:3]
++; GFX10-SDAG-NEXT:    s_endpgm
++;
++; GFX10-GISEL-LABEL: unaligned_soffset_and_imm:
++; GFX10-GISEL:       ; %bb.0:
++; GFX10-GISEL-NEXT:    s_clause 0x2
++; GFX10-GISEL-NEXT:    s_load_dword s6, s[4:5], 0x2c
++; GFX10-GISEL-NEXT:    s_load_dwordx2 s[0:1], s[4:5], 0x24
++; GFX10-GISEL-NEXT:    s_load_dwordx2 s[2:3], s[4:5], 0x34
++; GFX10-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX10-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-GISEL-NEXT:    s_add_i32 s6, s6, 2
++; GFX10-GISEL-NEXT:    s_add_u32 s0, s0, s6
++; GFX10-GISEL-NEXT:    s_addc_u32 s1, s1, 0
++; GFX10-GISEL-NEXT:    s_add_u32 s0, s0, 2
++; GFX10-GISEL-NEXT:    s_addc_u32 s1, s1, 0
++; GFX10-GISEL-NEXT:    s_load_dword s0, s[0:1], 0x0
++; GFX10-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX10-GISEL-NEXT:    global_store_dword v1, v0, s[2:3]
++; GFX10-GISEL-NEXT:    s_endpgm
++;
++; GFX11-SDAG-LABEL: unaligned_soffset_and_imm:
++; GFX11-SDAG:       ; %bb.0:
++; GFX11-SDAG-NEXT:    s_clause 0x2
++; GFX11-SDAG-NEXT:    s_load_b32 s6, s[4:5], 0x2c
++; GFX11-SDAG-NEXT:    s_load_b64 s[0:1], s[4:5], 0x24
++; GFX11-SDAG-NEXT:    s_load_b64 s[2:3], s[4:5], 0x34
++; GFX11-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-SDAG-NEXT:    s_add_i32 s6, s6, 2
++; GFX11-SDAG-NEXT:    s_delay_alu instid0(SALU_CYCLE_1)
++; GFX11-SDAG-NEXT:    s_add_u32 s0, s0, s6
++; GFX11-SDAG-NEXT:    s_addc_u32 s1, s1, 0
++; GFX11-SDAG-NEXT:    s_add_u32 s0, s0, 2
++; GFX11-SDAG-NEXT:    s_addc_u32 s1, s1, 0
++; GFX11-SDAG-NEXT:    s_load_b32 s0, s[0:1], 0x0
++; GFX11-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-SDAG-NEXT:    v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1, s0
++; GFX11-SDAG-NEXT:    global_store_b32 v0, v1, s[2:3]
++; GFX11-SDAG-NEXT:    s_endpgm
++;
++; GFX11-GISEL-LABEL: unaligned_soffset_and_imm:
++; GFX11-GISEL:       ; %bb.0:
++; GFX11-GISEL-NEXT:    s_clause 0x2
++; GFX11-GISEL-NEXT:    s_load_b32 s6, s[4:5], 0x2c
++; GFX11-GISEL-NEXT:    s_load_b64 s[0:1], s[4:5], 0x24
++; GFX11-GISEL-NEXT:    s_load_b64 s[2:3], s[4:5], 0x34
++; GFX11-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX11-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-GISEL-NEXT:    s_add_i32 s6, s6, 2
++; GFX11-GISEL-NEXT:    s_delay_alu instid0(SALU_CYCLE_1)
++; GFX11-GISEL-NEXT:    s_add_u32 s0, s0, s6
++; GFX11-GISEL-NEXT:    s_addc_u32 s1, s1, 0
++; GFX11-GISEL-NEXT:    s_add_u32 s0, s0, 2
++; GFX11-GISEL-NEXT:    s_addc_u32 s1, s1, 0
++; GFX11-GISEL-NEXT:    s_load_b32 s0, s[0:1], 0x0
++; GFX11-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX11-GISEL-NEXT:    global_store_b32 v1, v0, s[2:3]
++; GFX11-GISEL-NEXT:    s_endpgm
++;
++; GFX12-SDAG-LABEL: unaligned_soffset_and_imm:
++; GFX12-SDAG:       ; %bb.0:
++; GFX12-SDAG-NEXT:    s_clause 0x1
++; GFX12-SDAG-NEXT:    s_load_b96 s[0:2], s[4:5], 0x24
++; GFX12-SDAG-NEXT:    s_load_b64 s[4:5], s[4:5], 0x34
++; GFX12-SDAG-NEXT:    s_mov_b32 s3, 0
++; GFX12-SDAG-NEXT:    s_wait_kmcnt 0x0
++; GFX12-SDAG-NEXT:    s_add_co_i32 s2, s2, 2
++; GFX12-SDAG-NEXT:    s_delay_alu instid0(SALU_CYCLE_1) | instskip(NEXT) | instid1(SALU_CYCLE_1)
++; GFX12-SDAG-NEXT:    s_add_nc_u64 s[0:1], s[0:1], s[2:3]
++; GFX12-SDAG-NEXT:    s_add_nc_u64 s[0:1], s[0:1], 2
++; GFX12-SDAG-NEXT:    s_load_b32 s0, s[0:1], 0x0
++; GFX12-SDAG-NEXT:    s_wait_kmcnt 0x0
++; GFX12-SDAG-NEXT:    v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1, s0
++; GFX12-SDAG-NEXT:    global_store_b32 v0, v1, s[4:5]
++; GFX12-SDAG-NEXT:    s_endpgm
++;
++; GFX12-GISEL-LABEL: unaligned_soffset_and_imm:
++; GFX12-GISEL:       ; %bb.0:
++; GFX12-GISEL-NEXT:    s_clause 0x1
++; GFX12-GISEL-NEXT:    s_load_b96 s[0:2], s[4:5], 0x24
++; GFX12-GISEL-NEXT:    s_load_b64 s[4:5], s[4:5], 0x34
++; GFX12-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX12-GISEL-NEXT:    s_wait_kmcnt 0x0
++; GFX12-GISEL-NEXT:    s_add_co_i32 s2, s2, 2
++; GFX12-GISEL-NEXT:    s_delay_alu instid0(SALU_CYCLE_1)
++; GFX12-GISEL-NEXT:    s_add_co_u32 s0, s0, s2
++; GFX12-GISEL-NEXT:    s_add_co_ci_u32 s1, s1, 0
++; GFX12-GISEL-NEXT:    s_add_co_u32 s0, s0, 2
++; GFX12-GISEL-NEXT:    s_add_co_ci_u32 s1, s1, 0
++; GFX12-GISEL-NEXT:    s_load_b32 s0, s[0:1], 0x0
++; GFX12-GISEL-NEXT:    s_wait_kmcnt 0x0
++; GFX12-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX12-GISEL-NEXT:    global_store_b32 v1, v0, s[4:5]
++; GFX12-GISEL-NEXT:    s_endpgm
+   %off = add i32 %idx, 2
+   %off.ext = zext i32 %off to i64
+   %p0 = getelementptr inbounds i8, ptr addrspace(1) %data, i64 %off.ext
+@@ -31,11 +175,127 @@ define amdgpu_kernel void @unaligned_soffset_and_imm(ptr addrspace(1) %data, i32
+ }
+ 
+ ; SGPR offset of unknown alignment, no immediate.
+-; CHECK-LABEL: unknown_soffset:
+-; CHECK: s_add{{.*}}
+-; CHECK: s_load_{{dword|b32}} s{{[0-9]+}}, s[{{[0-9]+:[0-9]+}}], 0x0{{$}}
+-; CHECK: global_store_{{dword|b32}}
+ define amdgpu_kernel void @unknown_soffset(ptr addrspace(1) %data, i32 %idx, ptr addrspace(1) %out) {
++; GFX9-SDAG-LABEL: unknown_soffset:
++; GFX9-SDAG:       ; %bb.0:
++; GFX9-SDAG-NEXT:    s_load_dwordx2 s[0:1], s[4:5], 0x24
++; GFX9-SDAG-NEXT:    s_load_dword s6, s[4:5], 0x2c
++; GFX9-SDAG-NEXT:    s_load_dwordx2 s[2:3], s[4:5], 0x34
++; GFX9-SDAG-NEXT:    v_mov_b32_e32 v0, 0
++; GFX9-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-SDAG-NEXT:    s_add_u32 s0, s0, s6
++; GFX9-SDAG-NEXT:    s_addc_u32 s1, s1, 0
++; GFX9-SDAG-NEXT:    s_load_dword s0, s[0:1], 0x0
++; GFX9-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-SDAG-NEXT:    v_mov_b32_e32 v1, s0
++; GFX9-SDAG-NEXT:    global_store_dword v0, v1, s[2:3]
++; GFX9-SDAG-NEXT:    s_endpgm
++;
++; GFX9-GISEL-LABEL: unknown_soffset:
++; GFX9-GISEL:       ; %bb.0:
++; GFX9-GISEL-NEXT:    s_load_dwordx2 s[0:1], s[4:5], 0x24
++; GFX9-GISEL-NEXT:    s_load_dword s6, s[4:5], 0x2c
++; GFX9-GISEL-NEXT:    s_load_dwordx2 s[2:3], s[4:5], 0x34
++; GFX9-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX9-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-GISEL-NEXT:    s_add_u32 s0, s0, s6
++; GFX9-GISEL-NEXT:    s_addc_u32 s1, s1, 0
++; GFX9-GISEL-NEXT:    s_load_dword s0, s[0:1], 0x0
++; GFX9-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX9-GISEL-NEXT:    global_store_dword v1, v0, s[2:3]
++; GFX9-GISEL-NEXT:    s_endpgm
++;
++; GFX10-SDAG-LABEL: unknown_soffset:
++; GFX10-SDAG:       ; %bb.0:
++; GFX10-SDAG-NEXT:    s_clause 0x2
++; GFX10-SDAG-NEXT:    s_load_dwordx2 s[0:1], s[4:5], 0x24
++; GFX10-SDAG-NEXT:    s_load_dword s6, s[4:5], 0x2c
++; GFX10-SDAG-NEXT:    s_load_dwordx2 s[2:3], s[4:5], 0x34
++; GFX10-SDAG-NEXT:    v_mov_b32_e32 v0, 0
++; GFX10-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-SDAG-NEXT:    s_add_u32 s0, s0, s6
++; GFX10-SDAG-NEXT:    s_addc_u32 s1, s1, 0
++; GFX10-SDAG-NEXT:    s_load_dword s0, s[0:1], 0x0
++; GFX10-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-SDAG-NEXT:    v_mov_b32_e32 v1, s0
++; GFX10-SDAG-NEXT:    global_store_dword v0, v1, s[2:3]
++; GFX10-SDAG-NEXT:    s_endpgm
++;
++; GFX10-GISEL-LABEL: unknown_soffset:
++; GFX10-GISEL:       ; %bb.0:
++; GFX10-GISEL-NEXT:    s_clause 0x2
++; GFX10-GISEL-NEXT:    s_load_dwordx2 s[0:1], s[4:5], 0x24
++; GFX10-GISEL-NEXT:    s_load_dword s6, s[4:5], 0x2c
++; GFX10-GISEL-NEXT:    s_load_dwordx2 s[2:3], s[4:5], 0x34
++; GFX10-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX10-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-GISEL-NEXT:    s_add_u32 s0, s0, s6
++; GFX10-GISEL-NEXT:    s_addc_u32 s1, s1, 0
++; GFX10-GISEL-NEXT:    s_load_dword s0, s[0:1], 0x0
++; GFX10-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX10-GISEL-NEXT:    global_store_dword v1, v0, s[2:3]
++; GFX10-GISEL-NEXT:    s_endpgm
++;
++; GFX11-SDAG-LABEL: unknown_soffset:
++; GFX11-SDAG:       ; %bb.0:
++; GFX11-SDAG-NEXT:    s_clause 0x2
++; GFX11-SDAG-NEXT:    s_load_b64 s[0:1], s[4:5], 0x24
++; GFX11-SDAG-NEXT:    s_load_b32 s6, s[4:5], 0x2c
++; GFX11-SDAG-NEXT:    s_load_b64 s[2:3], s[4:5], 0x34
++; GFX11-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-SDAG-NEXT:    s_add_u32 s0, s0, s6
++; GFX11-SDAG-NEXT:    s_addc_u32 s1, s1, 0
++; GFX11-SDAG-NEXT:    s_load_b32 s0, s[0:1], 0x0
++; GFX11-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-SDAG-NEXT:    v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1, s0
++; GFX11-SDAG-NEXT:    global_store_b32 v0, v1, s[2:3]
++; GFX11-SDAG-NEXT:    s_endpgm
++;
++; GFX11-GISEL-LABEL: unknown_soffset:
++; GFX11-GISEL:       ; %bb.0:
++; GFX11-GISEL-NEXT:    s_clause 0x2
++; GFX11-GISEL-NEXT:    s_load_b64 s[0:1], s[4:5], 0x24
++; GFX11-GISEL-NEXT:    s_load_b32 s6, s[4:5], 0x2c
++; GFX11-GISEL-NEXT:    s_load_b64 s[2:3], s[4:5], 0x34
++; GFX11-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX11-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-GISEL-NEXT:    s_add_u32 s0, s0, s6
++; GFX11-GISEL-NEXT:    s_addc_u32 s1, s1, 0
++; GFX11-GISEL-NEXT:    s_load_b32 s0, s[0:1], 0x0
++; GFX11-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX11-GISEL-NEXT:    global_store_b32 v1, v0, s[2:3]
++; GFX11-GISEL-NEXT:    s_endpgm
++;
++; GFX12-SDAG-LABEL: unknown_soffset:
++; GFX12-SDAG:       ; %bb.0:
++; GFX12-SDAG-NEXT:    s_load_b96 s[0:2], s[4:5], 0x24
++; GFX12-SDAG-NEXT:    s_mov_b32 s3, 0
++; GFX12-SDAG-NEXT:    s_load_b64 s[4:5], s[4:5], 0x34
++; GFX12-SDAG-NEXT:    s_wait_kmcnt 0x0
++; GFX12-SDAG-NEXT:    s_add_nc_u64 s[0:1], s[0:1], s[2:3]
++; GFX12-SDAG-NEXT:    s_load_b32 s0, s[0:1], 0x0
++; GFX12-SDAG-NEXT:    s_wait_kmcnt 0x0
++; GFX12-SDAG-NEXT:    v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1, s0
++; GFX12-SDAG-NEXT:    global_store_b32 v0, v1, s[4:5]
++; GFX12-SDAG-NEXT:    s_endpgm
++;
++; GFX12-GISEL-LABEL: unknown_soffset:
++; GFX12-GISEL:       ; %bb.0:
++; GFX12-GISEL-NEXT:    s_clause 0x1
++; GFX12-GISEL-NEXT:    s_load_b96 s[0:2], s[4:5], 0x24
++; GFX12-GISEL-NEXT:    s_load_b64 s[4:5], s[4:5], 0x34
++; GFX12-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX12-GISEL-NEXT:    s_wait_kmcnt 0x0
++; GFX12-GISEL-NEXT:    s_add_co_u32 s0, s0, s2
++; GFX12-GISEL-NEXT:    s_add_co_ci_u32 s1, s1, 0
++; GFX12-GISEL-NEXT:    s_load_b32 s0, s[0:1], 0x0
++; GFX12-GISEL-NEXT:    s_wait_kmcnt 0x0
++; GFX12-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX12-GISEL-NEXT:    global_store_b32 v1, v0, s[4:5]
++; GFX12-GISEL-NEXT:    s_endpgm
+   %off.ext = zext i32 %idx to i64
+   %p = getelementptr inbounds i8, ptr addrspace(1) %data, i64 %off.ext
+   %v = load i32, ptr addrspace(1) %p, align 4
+@@ -44,11 +304,81 @@ define amdgpu_kernel void @unknown_soffset(ptr addrspace(1) %data, i32 %idx, ptr
+ }
+ 
+ ; Unaligned immediate offset only (the base must then be unaligned too).
+-; CHECK-LABEL: unaligned_imm:
+-; CHECK: s_add{{.*}}
+-; CHECK: s_load_{{dword|b32}} s{{[0-9]+}}, s[{{[0-9]+:[0-9]+}}], 0x0{{$}}
+-; CHECK: global_store_{{dword|b32}}
+ define amdgpu_kernel void @unaligned_imm(ptr addrspace(1) %data, ptr addrspace(1) %out) {
++; GFX9-10-SDAG-LABEL: unaligned_imm:
++; GFX9-10-SDAG:       ; %bb.0:
++; GFX9-10-SDAG-NEXT:    s_load_dwordx4 s[0:3], s[4:5], 0x24
++; GFX9-10-SDAG-NEXT:    v_mov_b32_e32 v0, 0
++; GFX9-10-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-10-SDAG-NEXT:    s_add_u32 s0, s0, 2
++; GFX9-10-SDAG-NEXT:    s_addc_u32 s1, s1, 0
++; GFX9-10-SDAG-NEXT:    s_load_dword s0, s[0:1], 0x0
++; GFX9-10-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-10-SDAG-NEXT:    v_mov_b32_e32 v1, s0
++; GFX9-10-SDAG-NEXT:    global_store_dword v0, v1, s[2:3]
++; GFX9-10-SDAG-NEXT:    s_endpgm
++;
++; GFX9-10-GISEL-LABEL: unaligned_imm:
++; GFX9-10-GISEL:       ; %bb.0:
++; GFX9-10-GISEL-NEXT:    s_load_dwordx4 s[0:3], s[4:5], 0x24
++; GFX9-10-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX9-10-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-10-GISEL-NEXT:    s_add_u32 s0, s0, 2
++; GFX9-10-GISEL-NEXT:    s_addc_u32 s1, s1, 0
++; GFX9-10-GISEL-NEXT:    s_load_dword s0, s[0:1], 0x0
++; GFX9-10-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-10-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX9-10-GISEL-NEXT:    global_store_dword v1, v0, s[2:3]
++; GFX9-10-GISEL-NEXT:    s_endpgm
++;
++; GFX11-SDAG-LABEL: unaligned_imm:
++; GFX11-SDAG:       ; %bb.0:
++; GFX11-SDAG-NEXT:    s_load_b128 s[0:3], s[4:5], 0x24
++; GFX11-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-SDAG-NEXT:    s_add_u32 s0, s0, 2
++; GFX11-SDAG-NEXT:    s_addc_u32 s1, s1, 0
++; GFX11-SDAG-NEXT:    s_load_b32 s0, s[0:1], 0x0
++; GFX11-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-SDAG-NEXT:    v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1, s0
++; GFX11-SDAG-NEXT:    global_store_b32 v0, v1, s[2:3]
++; GFX11-SDAG-NEXT:    s_endpgm
++;
++; GFX11-GISEL-LABEL: unaligned_imm:
++; GFX11-GISEL:       ; %bb.0:
++; GFX11-GISEL-NEXT:    s_load_b128 s[0:3], s[4:5], 0x24
++; GFX11-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX11-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-GISEL-NEXT:    s_add_u32 s0, s0, 2
++; GFX11-GISEL-NEXT:    s_addc_u32 s1, s1, 0
++; GFX11-GISEL-NEXT:    s_load_b32 s0, s[0:1], 0x0
++; GFX11-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX11-GISEL-NEXT:    global_store_b32 v1, v0, s[2:3]
++; GFX11-GISEL-NEXT:    s_endpgm
++;
++; GFX12-SDAG-LABEL: unaligned_imm:
++; GFX12-SDAG:       ; %bb.0:
++; GFX12-SDAG-NEXT:    s_load_b128 s[0:3], s[4:5], 0x24
++; GFX12-SDAG-NEXT:    s_wait_kmcnt 0x0
++; GFX12-SDAG-NEXT:    s_add_nc_u64 s[0:1], s[0:1], 2
++; GFX12-SDAG-NEXT:    s_load_b32 s0, s[0:1], 0x0
++; GFX12-SDAG-NEXT:    s_wait_kmcnt 0x0
++; GFX12-SDAG-NEXT:    v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1, s0
++; GFX12-SDAG-NEXT:    global_store_b32 v0, v1, s[2:3]
++; GFX12-SDAG-NEXT:    s_endpgm
++;
++; GFX12-GISEL-LABEL: unaligned_imm:
++; GFX12-GISEL:       ; %bb.0:
++; GFX12-GISEL-NEXT:    s_load_b128 s[0:3], s[4:5], 0x24
++; GFX12-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX12-GISEL-NEXT:    s_wait_kmcnt 0x0
++; GFX12-GISEL-NEXT:    s_add_co_u32 s0, s0, 2
++; GFX12-GISEL-NEXT:    s_add_co_ci_u32 s1, s1, 0
++; GFX12-GISEL-NEXT:    s_load_b32 s0, s[0:1], 0x0
++; GFX12-GISEL-NEXT:    s_wait_kmcnt 0x0
++; GFX12-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX12-GISEL-NEXT:    global_store_b32 v1, v0, s[2:3]
++; GFX12-GISEL-NEXT:    s_endpgm
+   %p = getelementptr inbounds i8, ptr addrspace(1) %data, i64 2
+   %v = load i32, ptr addrspace(1) %p, align 4
+   store i32 %v, ptr addrspace(1) %out, align 4
+@@ -56,10 +386,120 @@ define amdgpu_kernel void @unaligned_imm(ptr addrspace(1) %data, ptr addrspace(1
+ }
+ 
+ ; Known-aligned SGPR offset and aligned immediate: still folded.
+-; CHECK-LABEL: aligned_soffset_and_imm:
+-; CHECK: s_load_{{dword|b32}} s{{[0-9]+}}, s[{{[0-9]+:[0-9]+}}], s{{[0-9]+}} offset:0x8{{$}}
+-; CHECK: global_store_{{dword|b32}}
+ define amdgpu_kernel void @aligned_soffset_and_imm(ptr addrspace(1) %data, i32 %idx, ptr addrspace(1) %out) {
++; GFX9-SDAG-LABEL: aligned_soffset_and_imm:
++; GFX9-SDAG:       ; %bb.0:
++; GFX9-SDAG-NEXT:    s_load_dword s6, s[4:5], 0x2c
++; GFX9-SDAG-NEXT:    s_load_dwordx2 s[0:1], s[4:5], 0x24
++; GFX9-SDAG-NEXT:    s_load_dwordx2 s[2:3], s[4:5], 0x34
++; GFX9-SDAG-NEXT:    v_mov_b32_e32 v0, 0
++; GFX9-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-SDAG-NEXT:    s_lshl_b32 s4, s6, 2
++; GFX9-SDAG-NEXT:    s_load_dword s0, s[0:1], s4 offset:0x8
++; GFX9-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-SDAG-NEXT:    v_mov_b32_e32 v1, s0
++; GFX9-SDAG-NEXT:    global_store_dword v0, v1, s[2:3]
++; GFX9-SDAG-NEXT:    s_endpgm
++;
++; GFX9-GISEL-LABEL: aligned_soffset_and_imm:
++; GFX9-GISEL:       ; %bb.0:
++; GFX9-GISEL-NEXT:    s_load_dword s6, s[4:5], 0x2c
++; GFX9-GISEL-NEXT:    s_load_dwordx2 s[0:1], s[4:5], 0x24
++; GFX9-GISEL-NEXT:    s_load_dwordx2 s[2:3], s[4:5], 0x34
++; GFX9-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX9-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-GISEL-NEXT:    s_lshl_b32 s4, s6, 2
++; GFX9-GISEL-NEXT:    s_load_dword s0, s[0:1], s4 offset:0x8
++; GFX9-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX9-GISEL-NEXT:    global_store_dword v1, v0, s[2:3]
++; GFX9-GISEL-NEXT:    s_endpgm
++;
++; GFX10-SDAG-LABEL: aligned_soffset_and_imm:
++; GFX10-SDAG:       ; %bb.0:
++; GFX10-SDAG-NEXT:    s_clause 0x2
++; GFX10-SDAG-NEXT:    s_load_dword s6, s[4:5], 0x2c
++; GFX10-SDAG-NEXT:    s_load_dwordx2 s[0:1], s[4:5], 0x24
++; GFX10-SDAG-NEXT:    s_load_dwordx2 s[2:3], s[4:5], 0x34
++; GFX10-SDAG-NEXT:    v_mov_b32_e32 v0, 0
++; GFX10-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-SDAG-NEXT:    s_lshl_b32 s4, s6, 2
++; GFX10-SDAG-NEXT:    s_load_dword s0, s[0:1], s4 offset:0x8
++; GFX10-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-SDAG-NEXT:    v_mov_b32_e32 v1, s0
++; GFX10-SDAG-NEXT:    global_store_dword v0, v1, s[2:3]
++; GFX10-SDAG-NEXT:    s_endpgm
++;
++; GFX10-GISEL-LABEL: aligned_soffset_and_imm:
++; GFX10-GISEL:       ; %bb.0:
++; GFX10-GISEL-NEXT:    s_clause 0x2
++; GFX10-GISEL-NEXT:    s_load_dword s6, s[4:5], 0x2c
++; GFX10-GISEL-NEXT:    s_load_dwordx2 s[0:1], s[4:5], 0x24
++; GFX10-GISEL-NEXT:    s_load_dwordx2 s[2:3], s[4:5], 0x34
++; GFX10-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX10-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-GISEL-NEXT:    s_lshl_b32 s4, s6, 2
++; GFX10-GISEL-NEXT:    s_load_dword s0, s[0:1], s4 offset:0x8
++; GFX10-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX10-GISEL-NEXT:    global_store_dword v1, v0, s[2:3]
++; GFX10-GISEL-NEXT:    s_endpgm
++;
++; GFX11-SDAG-LABEL: aligned_soffset_and_imm:
++; GFX11-SDAG:       ; %bb.0:
++; GFX11-SDAG-NEXT:    s_clause 0x2
++; GFX11-SDAG-NEXT:    s_load_b32 s6, s[4:5], 0x2c
++; GFX11-SDAG-NEXT:    s_load_b64 s[0:1], s[4:5], 0x24
++; GFX11-SDAG-NEXT:    s_load_b64 s[2:3], s[4:5], 0x34
++; GFX11-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-SDAG-NEXT:    s_lshl_b32 s4, s6, 2
++; GFX11-SDAG-NEXT:    s_load_b32 s0, s[0:1], s4 offset:0x8
++; GFX11-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-SDAG-NEXT:    v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1, s0
++; GFX11-SDAG-NEXT:    global_store_b32 v0, v1, s[2:3]
++; GFX11-SDAG-NEXT:    s_endpgm
++;
++; GFX11-GISEL-LABEL: aligned_soffset_and_imm:
++; GFX11-GISEL:       ; %bb.0:
++; GFX11-GISEL-NEXT:    s_clause 0x2
++; GFX11-GISEL-NEXT:    s_load_b32 s6, s[4:5], 0x2c
++; GFX11-GISEL-NEXT:    s_load_b64 s[0:1], s[4:5], 0x24
++; GFX11-GISEL-NEXT:    s_load_b64 s[2:3], s[4:5], 0x34
++; GFX11-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX11-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-GISEL-NEXT:    s_lshl_b32 s4, s6, 2
++; GFX11-GISEL-NEXT:    s_load_b32 s0, s[0:1], s4 offset:0x8
++; GFX11-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX11-GISEL-NEXT:    global_store_b32 v1, v0, s[2:3]
++; GFX11-GISEL-NEXT:    s_endpgm
++;
++; GFX12-SDAG-LABEL: aligned_soffset_and_imm:
++; GFX12-SDAG:       ; %bb.0:
++; GFX12-SDAG-NEXT:    s_clause 0x1
++; GFX12-SDAG-NEXT:    s_load_b96 s[0:2], s[4:5], 0x24
++; GFX12-SDAG-NEXT:    s_load_b64 s[4:5], s[4:5], 0x34
++; GFX12-SDAG-NEXT:    s_wait_kmcnt 0x0
++; GFX12-SDAG-NEXT:    s_lshl_b32 s2, s2, 2
++; GFX12-SDAG-NEXT:    s_load_b32 s0, s[0:1], s2 offset:0x8
++; GFX12-SDAG-NEXT:    s_wait_kmcnt 0x0
++; GFX12-SDAG-NEXT:    v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1, s0
++; GFX12-SDAG-NEXT:    global_store_b32 v0, v1, s[4:5]
++; GFX12-SDAG-NEXT:    s_endpgm
++;
++; GFX12-GISEL-LABEL: aligned_soffset_and_imm:
++; GFX12-GISEL:       ; %bb.0:
++; GFX12-GISEL-NEXT:    s_clause 0x1
++; GFX12-GISEL-NEXT:    s_load_b96 s[0:2], s[4:5], 0x24
++; GFX12-GISEL-NEXT:    s_load_b64 s[4:5], s[4:5], 0x34
++; GFX12-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX12-GISEL-NEXT:    s_wait_kmcnt 0x0
++; GFX12-GISEL-NEXT:    s_lshl_b32 s2, s2, 2
++; GFX12-GISEL-NEXT:    s_load_b32 s0, s[0:1], s2 offset:0x8
++; GFX12-GISEL-NEXT:    s_wait_kmcnt 0x0
++; GFX12-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX12-GISEL-NEXT:    global_store_b32 v1, v0, s[4:5]
++; GFX12-GISEL-NEXT:    s_endpgm
+   %off = shl i32 %idx, 2
+   %off.ext = zext i32 %off to i64
+   %p0 = getelementptr inbounds i8, ptr addrspace(1) %data, i64 %off.ext
+@@ -70,22 +510,96 @@ define amdgpu_kernel void @aligned_soffset_and_imm(ptr addrspace(1) %data, i32 %
+ }
+ 
+ ; Aligned immediate only: still folded.
+-; CHECK-LABEL: aligned_imm:
+-; CHECK: s_wait{{.*}}
+-; CHECK: s_load_{{dword|b32}} s{{[0-9]+}}, s[{{[0-9]+:[0-9]+}}], 0x8{{$}}
+-; CHECK: global_store_{{dword|b32}}
+ define amdgpu_kernel void @aligned_imm(ptr addrspace(1) %data, ptr addrspace(1) %out) {
++; GFX9-10-SDAG-LABEL: aligned_imm:
++; GFX9-10-SDAG:       ; %bb.0:
++; GFX9-10-SDAG-NEXT:    s_load_dwordx4 s[0:3], s[4:5], 0x24
++; GFX9-10-SDAG-NEXT:    v_mov_b32_e32 v0, 0
++; GFX9-10-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-10-SDAG-NEXT:    s_load_dword s0, s[0:1], 0x8
++; GFX9-10-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-10-SDAG-NEXT:    v_mov_b32_e32 v1, s0
++; GFX9-10-SDAG-NEXT:    global_store_dword v0, v1, s[2:3]
++; GFX9-10-SDAG-NEXT:    s_endpgm
++;
++; GFX9-10-GISEL-LABEL: aligned_imm:
++; GFX9-10-GISEL:       ; %bb.0:
++; GFX9-10-GISEL-NEXT:    s_load_dwordx4 s[0:3], s[4:5], 0x24
++; GFX9-10-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX9-10-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-10-GISEL-NEXT:    s_load_dword s0, s[0:1], 0x8
++; GFX9-10-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-10-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX9-10-GISEL-NEXT:    global_store_dword v1, v0, s[2:3]
++; GFX9-10-GISEL-NEXT:    s_endpgm
++;
++; GFX11-SDAG-LABEL: aligned_imm:
++; GFX11-SDAG:       ; %bb.0:
++; GFX11-SDAG-NEXT:    s_load_b128 s[0:3], s[4:5], 0x24
++; GFX11-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-SDAG-NEXT:    s_load_b32 s0, s[0:1], 0x8
++; GFX11-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-SDAG-NEXT:    v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1, s0
++; GFX11-SDAG-NEXT:    global_store_b32 v0, v1, s[2:3]
++; GFX11-SDAG-NEXT:    s_endpgm
++;
++; GFX11-GISEL-LABEL: aligned_imm:
++; GFX11-GISEL:       ; %bb.0:
++; GFX11-GISEL-NEXT:    s_load_b128 s[0:3], s[4:5], 0x24
++; GFX11-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX11-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-GISEL-NEXT:    s_load_b32 s0, s[0:1], 0x8
++; GFX11-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX11-GISEL-NEXT:    global_store_b32 v1, v0, s[2:3]
++; GFX11-GISEL-NEXT:    s_endpgm
++;
++; GFX12-SDAG-LABEL: aligned_imm:
++; GFX12-SDAG:       ; %bb.0:
++; GFX12-SDAG-NEXT:    s_load_b128 s[0:3], s[4:5], 0x24
++; GFX12-SDAG-NEXT:    s_wait_kmcnt 0x0
++; GFX12-SDAG-NEXT:    s_load_b32 s0, s[0:1], 0x8
++; GFX12-SDAG-NEXT:    s_wait_kmcnt 0x0
++; GFX12-SDAG-NEXT:    v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1, s0
++; GFX12-SDAG-NEXT:    global_store_b32 v0, v1, s[2:3]
++; GFX12-SDAG-NEXT:    s_endpgm
++;
++; GFX12-GISEL-LABEL: aligned_imm:
++; GFX12-GISEL:       ; %bb.0:
++; GFX12-GISEL-NEXT:    s_load_b128 s[0:3], s[4:5], 0x24
++; GFX12-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX12-GISEL-NEXT:    s_wait_kmcnt 0x0
++; GFX12-GISEL-NEXT:    s_load_b32 s0, s[0:1], 0x8
++; GFX12-GISEL-NEXT:    s_wait_kmcnt 0x0
++; GFX12-GISEL-NEXT:    v_mov_b32_e32 v0, s0
++; GFX12-GISEL-NEXT:    global_store_b32 v1, v0, s[2:3]
++; GFX12-GISEL-NEXT:    s_endpgm
+   %p = getelementptr inbounds i8, ptr addrspace(1) %data, i64 8
+   %v = load i32, ptr addrspace(1) %p, align 4
+   store i32 %v, ptr addrspace(1) %out, align 4
+   ret void
+ }
+ 
+-; Buffer loads combine the offsets before truncation, so the non-buffer
+-; alignment restriction must not prevent folding this immediate.
+-; CHECK-LABEL: buffer_offset:
+-; CHECK: s_buffer_load_{{dword|b32}} s{{[0-9]+}}, s[{{[0-9]+:[0-9]+}}], s{{[0-9]+}} offset:0x2
++; The scalar buffer intrinsic uses a resource descriptor and byte offsets.
++; Keep the register offset and the 2-byte immediate folded on this path.
+ define amdgpu_ps i32 @buffer_offset(<4 x i32> inreg %desc, ptr addrspace(6) inreg %p) {
++; GFX9-10-LABEL: buffer_offset:
++; GFX9-10:       ; %bb.0:
++; GFX9-10-NEXT:    s_buffer_load_dword s0, s[0:3], s4 offset:0x2
++; GFX9-10-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-10-NEXT:    ; return to shader part epilog
++;
++; GFX11-LABEL: buffer_offset:
++; GFX11:       ; %bb.0:
++; GFX11-NEXT:    s_buffer_load_b32 s0, s[0:3], s4 offset:0x2
++; GFX11-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-NEXT:    ; return to shader part epilog
++;
++; GFX12-LABEL: buffer_offset:
++; GFX12:       ; %bb.0:
++; GFX12-NEXT:    s_buffer_load_b32 s0, s[0:3], s4 offset:0x2
++; GFX12-NEXT:    s_wait_kmcnt 0x0
++; GFX12-NEXT:    ; return to shader part epilog
+   %gep = getelementptr inbounds i8, ptr addrspace(6) %p, i32 2
+   %offset = ptrtoint ptr addrspace(6) %gep to i32
+   %value = call i32 @llvm.amdgcn.s.buffer.load.i32(<4 x i32> %desc, i32 %offset, i32 0)
+diff --git a/llvm/test/CodeGen/AMDGPU/smrd-widened-f16-offset.ll b/llvm/test/CodeGen/AMDGPU/smrd-widened-f16-offset.ll
+index 3ac489324d91456fe175f5d001fd2e7c469fb313..07739c4cbc529ef66439d339a74c3fa5772b9205 100644
+--- a/llvm/test/CodeGen/AMDGPU/smrd-widened-f16-offset.ll
++++ b/llvm/test/CodeGen/AMDGPU/smrd-widened-f16-offset.ll
+@@ -1,26 +1,168 @@
+-; RUN: llc -mtriple=amdgpu9.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s --check-prefixes=CHECK,WIDE
+-; RUN: llc -mtriple=amdgpu9.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s --check-prefixes=CHECK,WIDE
+-; RUN: llc -mtriple=amdgpu10.30 -global-isel=0 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s --check-prefixes=CHECK,WIDE
+-; RUN: llc -mtriple=amdgpu10.30 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s --check-prefixes=CHECK,WIDE
+-; RUN: llc -mtriple=amdgpu11.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s --check-prefixes=CHECK,WIDE
+-; RUN: llc -mtriple=amdgpu11.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s --check-prefixes=CHECK,WIDE
+-; RUN: llc -mtriple=amdgpu12.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s --check-prefixes=CHECK,WIDE
+-; RUN: llc -mtriple=amdgpu12.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s --check-prefixes=CHECK,NATIVE
++; NOTE: Assertions have been autogenerated by utils/update_llc_test_checks.py UTC_ARGS: --version 6
++; RUN: llc -mtriple=amdgpu9.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX9-SDAG
++; RUN: llc -mtriple=amdgpu9.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX9-GISEL
++; RUN: llc -mtriple=amdgpu10.30 -global-isel=0 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX10-SDAG
++; RUN: llc -mtriple=amdgpu10.30 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX10-GISEL
++; RUN: llc -mtriple=amdgpu11.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX11-SDAG
++; RUN: llc -mtriple=amdgpu11.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX11-GISEL
++; RUN: llc -mtriple=amdgpu12.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX12-SDAG
++; RUN: llc -mtriple=amdgpu12.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX12-GISEL
+ 
+ ; Model the f16 CTS case from #216269. The complete address can be dword
+ ; aligned even with a 22-byte stride and a 2-byte component displacement
+ ; (for example, a dword-aligned base and index 1). The alignment on the load
+ ; describes that complete address. When the load is widened to i32, the
+-; displacement must not remain a misaligned SMEM immediate.
++; displacement must not remain a misaligned SMEM immediate. GFX12 GlobalISel
++; can use a native halfword load with the original 2-byte displacement.
++define amdgpu_kernel void @widen_f16_load_with_unaligned_imm_offset(ptr addrspace(1) inreg %out, ptr addrspace(4) inreg %base, i32 inreg %index) {
++; GFX9-SDAG-LABEL: widen_f16_load_with_unaligned_imm_offset:
++; GFX9-SDAG:       ; %bb.0:
++; GFX9-SDAG-NEXT:    s_load_dword s6, s[4:5], 0x34
++; GFX9-SDAG-NEXT:    s_load_dwordx4 s[0:3], s[4:5], 0x24
++; GFX9-SDAG-NEXT:    v_mov_b32_e32 v0, 0
++; GFX9-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-SDAG-NEXT:    s_mul_i32 s6, s6, 22
++; GFX9-SDAG-NEXT:    s_ashr_i32 s4, s6, 31
++; GFX9-SDAG-NEXT:    s_add_u32 s2, s2, s6
++; GFX9-SDAG-NEXT:    s_addc_u32 s3, s3, s4
++; GFX9-SDAG-NEXT:    s_add_u32 s2, s2, 2
++; GFX9-SDAG-NEXT:    s_addc_u32 s3, s3, 0
++; GFX9-SDAG-NEXT:    s_load_dword s2, s[2:3], 0x0
++; GFX9-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-SDAG-NEXT:    v_mov_b32_e32 v1, s2
++; GFX9-SDAG-NEXT:    global_store_short v0, v1, s[0:1]
++; GFX9-SDAG-NEXT:    s_endpgm
+ ;
+-; CHECK-LABEL: widen_f16_load_with_unaligned_imm_offset:
+-; CHECK: s_add{{.*}}
+-; WIDE: s_load_{{dword|b32}} s{{[0-9]+}}, s[{{[0-9]+:[0-9]+}}], 0x0{{$}}
+-; NATIVE: s_load_u16 s{{[0-9]+}}, s[{{[0-9]+:[0-9]+}}], 0x2{{$}}
+-; CHECK: global_store_{{short|b16}}
+-define amdgpu_kernel void @widen_f16_load_with_unaligned_imm_offset(
+-    ptr addrspace(1) inreg %out, ptr addrspace(4) inreg %base,
+-    i32 inreg %index) {
++; GFX9-GISEL-LABEL: widen_f16_load_with_unaligned_imm_offset:
++; GFX9-GISEL:       ; %bb.0:
++; GFX9-GISEL-NEXT:    s_load_dword s6, s[4:5], 0x34
++; GFX9-GISEL-NEXT:    s_load_dwordx4 s[0:3], s[4:5], 0x24
++; GFX9-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX9-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-GISEL-NEXT:    s_mul_i32 s6, s6, 22
++; GFX9-GISEL-NEXT:    s_ashr_i32 s4, s6, 31
++; GFX9-GISEL-NEXT:    s_add_u32 s2, s2, s6
++; GFX9-GISEL-NEXT:    s_addc_u32 s3, s3, s4
++; GFX9-GISEL-NEXT:    s_add_u32 s2, s2, 2
++; GFX9-GISEL-NEXT:    s_addc_u32 s3, s3, 0
++; GFX9-GISEL-NEXT:    s_load_dword s2, s[2:3], 0x0
++; GFX9-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX9-GISEL-NEXT:    v_mov_b32_e32 v0, s2
++; GFX9-GISEL-NEXT:    global_store_short v1, v0, s[0:1]
++; GFX9-GISEL-NEXT:    s_endpgm
++;
++; GFX10-SDAG-LABEL: widen_f16_load_with_unaligned_imm_offset:
++; GFX10-SDAG:       ; %bb.0:
++; GFX10-SDAG-NEXT:    s_clause 0x1
++; GFX10-SDAG-NEXT:    s_load_dword s6, s[4:5], 0x34
++; GFX10-SDAG-NEXT:    s_load_dwordx4 s[0:3], s[4:5], 0x24
++; GFX10-SDAG-NEXT:    v_mov_b32_e32 v0, 0
++; GFX10-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-SDAG-NEXT:    s_mul_i32 s6, s6, 22
++; GFX10-SDAG-NEXT:    s_ashr_i32 s4, s6, 31
++; GFX10-SDAG-NEXT:    s_add_u32 s2, s2, s6
++; GFX10-SDAG-NEXT:    s_addc_u32 s3, s3, s4
++; GFX10-SDAG-NEXT:    s_add_u32 s2, s2, 2
++; GFX10-SDAG-NEXT:    s_addc_u32 s3, s3, 0
++; GFX10-SDAG-NEXT:    s_load_dword s2, s[2:3], 0x0
++; GFX10-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-SDAG-NEXT:    v_mov_b32_e32 v1, s2
++; GFX10-SDAG-NEXT:    global_store_short v0, v1, s[0:1]
++; GFX10-SDAG-NEXT:    s_endpgm
++;
++; GFX10-GISEL-LABEL: widen_f16_load_with_unaligned_imm_offset:
++; GFX10-GISEL:       ; %bb.0:
++; GFX10-GISEL-NEXT:    s_clause 0x1
++; GFX10-GISEL-NEXT:    s_load_dword s6, s[4:5], 0x34
++; GFX10-GISEL-NEXT:    s_load_dwordx4 s[0:3], s[4:5], 0x24
++; GFX10-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX10-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-GISEL-NEXT:    s_mul_i32 s6, s6, 22
++; GFX10-GISEL-NEXT:    s_ashr_i32 s4, s6, 31
++; GFX10-GISEL-NEXT:    s_add_u32 s2, s2, s6
++; GFX10-GISEL-NEXT:    s_addc_u32 s3, s3, s4
++; GFX10-GISEL-NEXT:    s_add_u32 s2, s2, 2
++; GFX10-GISEL-NEXT:    s_addc_u32 s3, s3, 0
++; GFX10-GISEL-NEXT:    s_load_dword s2, s[2:3], 0x0
++; GFX10-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX10-GISEL-NEXT:    v_mov_b32_e32 v0, s2
++; GFX10-GISEL-NEXT:    global_store_short v1, v0, s[0:1]
++; GFX10-GISEL-NEXT:    s_endpgm
++;
++; GFX11-SDAG-LABEL: widen_f16_load_with_unaligned_imm_offset:
++; GFX11-SDAG:       ; %bb.0:
++; GFX11-SDAG-NEXT:    s_clause 0x1
++; GFX11-SDAG-NEXT:    s_load_b32 s6, s[4:5], 0x34
++; GFX11-SDAG-NEXT:    s_load_b128 s[0:3], s[4:5], 0x24
++; GFX11-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-SDAG-NEXT:    s_mul_i32 s6, s6, 22
++; GFX11-SDAG-NEXT:    s_delay_alu instid0(SALU_CYCLE_1)
++; GFX11-SDAG-NEXT:    s_ashr_i32 s4, s6, 31
++; GFX11-SDAG-NEXT:    s_add_u32 s2, s2, s6
++; GFX11-SDAG-NEXT:    s_addc_u32 s3, s3, s4
++; GFX11-SDAG-NEXT:    s_add_u32 s2, s2, 2
++; GFX11-SDAG-NEXT:    s_addc_u32 s3, s3, 0
++; GFX11-SDAG-NEXT:    s_load_b32 s2, s[2:3], 0x0
++; GFX11-SDAG-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-SDAG-NEXT:    v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1, s2
++; GFX11-SDAG-NEXT:    global_store_b16 v0, v1, s[0:1]
++; GFX11-SDAG-NEXT:    s_endpgm
++;
++; GFX11-GISEL-LABEL: widen_f16_load_with_unaligned_imm_offset:
++; GFX11-GISEL:       ; %bb.0:
++; GFX11-GISEL-NEXT:    s_clause 0x1
++; GFX11-GISEL-NEXT:    s_load_b32 s6, s[4:5], 0x34
++; GFX11-GISEL-NEXT:    s_load_b128 s[0:3], s[4:5], 0x24
++; GFX11-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX11-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-GISEL-NEXT:    s_mul_i32 s6, s6, 22
++; GFX11-GISEL-NEXT:    s_delay_alu instid0(SALU_CYCLE_1)
++; GFX11-GISEL-NEXT:    s_ashr_i32 s4, s6, 31
++; GFX11-GISEL-NEXT:    s_add_u32 s2, s2, s6
++; GFX11-GISEL-NEXT:    s_addc_u32 s3, s3, s4
++; GFX11-GISEL-NEXT:    s_add_u32 s2, s2, 2
++; GFX11-GISEL-NEXT:    s_addc_u32 s3, s3, 0
++; GFX11-GISEL-NEXT:    s_load_b32 s2, s[2:3], 0x0
++; GFX11-GISEL-NEXT:    s_waitcnt lgkmcnt(0)
++; GFX11-GISEL-NEXT:    v_mov_b16_e32 v0.l, s2
++; GFX11-GISEL-NEXT:    global_store_b16 v1, v0, s[0:1]
++; GFX11-GISEL-NEXT:    s_endpgm
++;
++; GFX12-SDAG-LABEL: widen_f16_load_with_unaligned_imm_offset:
++; GFX12-SDAG:       ; %bb.0:
++; GFX12-SDAG-NEXT:    s_clause 0x1
++; GFX12-SDAG-NEXT:    s_load_b32 s6, s[4:5], 0x34
++; GFX12-SDAG-NEXT:    s_load_b128 s[0:3], s[4:5], 0x24
++; GFX12-SDAG-NEXT:    s_wait_kmcnt 0x0
++; GFX12-SDAG-NEXT:    s_mul_i32 s4, s6, 22
++; GFX12-SDAG-NEXT:    s_delay_alu instid0(SALU_CYCLE_1) | instskip(NEXT) | instid1(SALU_CYCLE_1)
++; GFX12-SDAG-NEXT:    s_ashr_i32 s5, s4, 31
++; GFX12-SDAG-NEXT:    s_add_nc_u64 s[2:3], s[2:3], s[4:5]
++; GFX12-SDAG-NEXT:    s_delay_alu instid0(SALU_CYCLE_1)
++; GFX12-SDAG-NEXT:    s_add_nc_u64 s[2:3], s[2:3], 2
++; GFX12-SDAG-NEXT:    s_load_b32 s2, s[2:3], 0x0
++; GFX12-SDAG-NEXT:    s_wait_kmcnt 0x0
++; GFX12-SDAG-NEXT:    v_dual_mov_b32 v0, 0 :: v_dual_mov_b32 v1, s2
++; GFX12-SDAG-NEXT:    global_store_b16 v0, v1, s[0:1]
++; GFX12-SDAG-NEXT:    s_endpgm
++;
++; GFX12-GISEL-LABEL: widen_f16_load_with_unaligned_imm_offset:
++; GFX12-GISEL:       ; %bb.0:
++; GFX12-GISEL-NEXT:    s_clause 0x1
++; GFX12-GISEL-NEXT:    s_load_b32 s6, s[4:5], 0x34
++; GFX12-GISEL-NEXT:    s_load_b128 s[0:3], s[4:5], 0x24
++; GFX12-GISEL-NEXT:    v_mov_b32_e32 v1, 0
++; GFX12-GISEL-NEXT:    s_wait_kmcnt 0x0
++; GFX12-GISEL-NEXT:    s_mul_i32 s6, s6, 22
++; GFX12-GISEL-NEXT:    s_delay_alu instid0(SALU_CYCLE_1)
++; GFX12-GISEL-NEXT:    s_ashr_i32 s4, s6, 31
++; GFX12-GISEL-NEXT:    s_add_co_u32 s2, s2, s6
++; GFX12-GISEL-NEXT:    s_add_co_ci_u32 s3, s3, s4
++; GFX12-GISEL-NEXT:    s_load_u16 s2, s[2:3], 0x2
++; GFX12-GISEL-NEXT:    s_wait_kmcnt 0x0
++; GFX12-GISEL-NEXT:    v_mov_b16_e32 v0.l, s2
++; GFX12-GISEL-NEXT:    global_store_b16 v1, v0, s[0:1]
++; GFX12-GISEL-NEXT:    s_endpgm
+   %dynamic.offset = mul i32 %index, 22
+   %vector.base = getelementptr i8, ptr addrspace(4) %base, i32 %dynamic.offset
+   %component.ptr = getelementptr i8, ptr addrspace(4) %vector.base, i32 2

@@ -1,0 +1,12 @@
+tree 78b6d6338b37d262f4c0ffef62cfa067f822009f
+parent 9878b422fbaf181fd225eba5224f6c4ed2660b71
+author Christian Kündig <christian@kuendig.info> 1796884741 +0100
+committer Christian Kündig <christian@kuendig.info> 1796884741 +0100
+
+[AMDGPU] Select dword-aligned SMEM offsets in the load patterns
+
+Use distinct address patterns for non-buffer dword and wider loads. Their offset matchers preserve carries into bit two without inspecting the load node or its memory operands. Native subword loads and prefetch keep their existing address modes. Match a scalar i32 or its zero extension with sd_match.
+
+Generate checks for the full address computation on both selectors, including ordinary uniform global loads and the scalar buffer control.
+
+Assisted-by: Codex:GPT-6.2-Astra

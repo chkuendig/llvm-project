@@ -1,48 +1,76 @@
-name: SMEM pinned compiler comparison
-on: [push]
+name: SMEM review pinned compiler comparison
+on:
+  push:
+    branches: [ci/smem-review-validation-20261210]
 permissions:
   contents: read
+concurrency:
+  group: smem-pinned-compiler-validation
+  cancel-in-progress: false
 jobs:
   comparison:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
       BASE: 701ca26880fde8952b1de202530eafd41baf4e65
-      PATCH: 2635e27b27d457e1f02a65d0620a5ca1cfc23da5
+      PATCH: 62fd13e7f756d341515f216b91a43665d7213d33
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: 2635e27b27d457e1f02a65d0620a5ca1cfc23da5
+          ref: 9878b422fbaf181fd225eba5224f6c4ed2660b71
           path: src
-          fetch-depth: 3
+          fetch-depth: 4
           sparse-checkout: |
             llvm
             cmake
             third-party
             libc
+      - name: Verify both source trees and comparison bytes
+        run: python3 prepare.py
       - name: Configure pinned baseline
         run: |
-          git -C src checkout --detach "$BASE"
           python3 -m venv "$RUNNER_TEMP/cmake-env"
           "$RUNNER_TEMP/cmake-env/bin/pip" install 'cmake==3.31.10'
-          mkdir -p results
           "$RUNNER_TEMP/cmake-env/bin/cmake" -S src/llvm -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DLLVM_USE_LINKER=lld -DLLVM_TARGETS_TO_BUILD=AMDGPU -DLLVM_ENABLE_ASSERTIONS=ON -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_ENABLE_TERMINFO=OFF -DLLVM_BUILD_TOOLS=ON -DLLVM_INCLUDE_TESTS=ON -DLLVM_PARALLEL_LINK_JOBS=1
       - name: Build and test baseline
         run: |
           ninja -C build -j3 llc FileCheck llvm-config
           python3 check.py baseline "$BASE"
+          mkdir -p compilers
+          tar -C build/bin -czf compilers/baseline.tar.gz llc FileCheck llvm-config
       - name: Build and test patch
         run: |
           git -C src checkout --detach "$PATCH"
           ninja -C build -j3 llc FileCheck llvm-config
           python3 check.py patched "$PATCH"
+          tar -C build/bin -czf compilers/patched.tar.gz llc FileCheck llvm-config
+      - name: Regenerate both regression fixtures with patched llc
+        run: |
+          mkdir results/generated
+          cp src/llvm/test/CodeGen/AMDGPU/smrd-{unaligned-offset-parts,widened-f16-offset}.ll results/generated/
+          python3 src/llvm/utils/update_llc_test_checks.py --llc-binary "$PWD/build/bin/llc" results/generated/*.ll
+          for f in results/generated/*.ll; do cmp "$f" "src/llvm/test/CodeGen/AMDGPU/${f##*/}"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: smem-assembly-diagnostics
+          name: smem-review-assembly-diagnostics
           path: |
             results/
             build/CMakeCache.txt
-      - name: Require patched matrix to pass
-        run: python3 -c 'import json; assert all(r["llc"] == r["check"] == 0 for r in json.load(open("results/patched/results.json")))'
+            matrix.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smem-review-compiler-binaries
+          path: compilers/
+          compression-level: 0
+      - name: Require exact baseline negatives and all patched passes
+        run: |
+          python3 - <<'PY'
+          import json
+          for arm in ('baseline', 'patched'):
+              results = json.load(open(f'results/{arm}/results.json'))
+              unexpected = [r['log'] for r in results if r['llc'] != 0 or r['check'] != r['expected_check']]
+              assert not unexpected, (arm, unexpected)
+          PY

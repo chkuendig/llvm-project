@@ -1,10 +1,9 @@
 {
   "base": "701ca26880fde8952b1de202530eafd41baf4e65",
-  "head": "2635e27b27d457e1f02a65d0620a5ca1cfc23da5",
+  "head": "62fd13e7f756d341515f216b91a43665d7213d33",
   "entries": [
     {
       "name": "llvm.prefetch.ll",
-      "path": "main-source/llvm.prefetch.ll",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "7397e1a0e7267f3ab5093a1811f00520595b49f6",
       "sha256": "9c66e174c93c48c89a86da85de261d1a75f44b9c70b38f316d3ab200c8f12600",
@@ -25,7 +24,6 @@
     },
     {
       "name": "global-saddr-load.ll",
-      "path": "main-source/global-saddr-load.ll",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "e0f8e33765a54ab3d32c37db29167c7b2ec15bb7",
       "sha256": "acf0f7d906a373e5187e8114fb6b4a67dda3b49d5777d204b13977552577a6cc",
@@ -42,7 +40,6 @@
     },
     {
       "name": "scale-offset-smem.ll",
-      "path": "main-source/scale-offset-smem.ll",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "6c7009596e2085b5fc3e0608e04a8a5001723c40",
       "sha256": "5648d31117af105b2b3bd6d643a05fcb23a92ca4241691a8086bf10e3ccda2f4",
@@ -53,7 +50,6 @@
     },
     {
       "name": "smrd-gfx10.ll",
-      "path": "main-source/smrd-gfx10.ll",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "04ac5e41dea2b145c1a7fb6270a684eeb98cd9d0",
       "sha256": "fe91493d5d81b5ebc979003c100ba16108713be28c4ddbbd1f9b07d8493016fa",
@@ -64,7 +60,6 @@
     },
     {
       "name": "smrd.ll",
-      "path": "main-source/smrd.ll",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "87b130f06a1b13689aea9614b78f913c62e2992f",
       "sha256": "833050864908a7c6f9558acd033cb27a45c4362418438c4ec68440c59727846e",
@@ -78,7 +73,6 @@
     },
     {
       "name": "GlobalISel/smrd.ll",
-      "path": "main-source/GlobalISel-smrd.ll",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "f78219a38a44dec70b6687929a2bda7e21e79598",
       "sha256": "a908b5e1da2c7693b207542601e3f4052692a811e14fa051d74be68d13ba58cd",
@@ -92,7 +86,6 @@
     },
     {
       "name": "widen-smrd-loads.ll",
-      "path": "main-source/widen-smrd-loads.ll",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "21af7dd8b544d1ebc38de785c3c13443948e2a01",
       "sha256": "e8c019071207889c465aea2beeda1a8a6458e8bb0131bf7de41f525eb35a9fd2",
@@ -105,7 +98,6 @@
     },
     {
       "name": "llvm.amdgcn.s.buffer.load.ll",
-      "path": "main-source/llvm.amdgcn.s.buffer.load.ll",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "14079cdeda10c48d0087825d46ddf5b7ea642e59",
       "sha256": "2a1b5cd922b059e0cdfdb555ed8b9a205126686d16a84ead386d704a5a8c2f78",
@@ -123,7 +115,6 @@
     },
     {
       "name": "GlobalISel/llvm.amdgcn.s.buffer.load.ll",
-      "path": "main-source/GlobalISel-llvm.amdgcn.s.buffer.load.ll",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "eaa8fc972ddb31b6916f2e69ece3670b0d06bb31",
       "sha256": "2748e70f5643b44b1eb803e58271a038fef8ac059bb514f85cd8395b6f578665",
@@ -137,7 +128,6 @@
     },
     {
       "name": "gfx12_scalar_subword_ptr_s_buffer_loads.ll",
-      "path": "main-source/gfx12_scalar_subword_ptr_s_buffer_loads.ll",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "8cd44ad6ff5e3c0c797e5e9b90edb2dffa13b36c",
       "sha256": "698f0a76ae6b42b7fb61e6458ba5ddede233a2aa272660f0ae4cacb435d1e750",
@@ -148,7 +138,6 @@
     },
     {
       "name": "GlobalISel/inst-select-load-smrd.mir",
-      "path": "main-source/GlobalISel-inst-select-load-smrd.mir",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "44d82b5e4f0bbc991aa58ed74cf96bc3b8fbf169",
       "sha256": "c56cd66ae3971f459893970b844cd5423dfb6ac27db7f2872f04ee57a1617528",
@@ -161,7 +150,6 @@
     },
     {
       "name": "global_smrd.ll",
-      "path": "main-source/global_smrd.ll",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "cc8a18581853a562bee4f176820e933af4bf633d",
       "sha256": "69fbca5b31610053625cd7532b2a43a8f028e9f360884d5413d9f6bae7719688",
@@ -171,7 +159,6 @@
     },
     {
       "name": "global-smrd-unknown.ll",
-      "path": "main-source/global-smrd-unknown.ll",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "3d421f3e8b0b23eb78709662bdaef6b6fd03efd3",
       "sha256": "52060103d419132431a24e354e8949fb6e32f7972688734948408a4e05802878",
@@ -181,7 +168,6 @@
     },
     {
       "name": "cgp-addressing-modes-smem.ll",
-      "path": "main-source/cgp-addressing-modes-smem.ll",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "4faf912abcccc39cb154f58d0c4c7c17efd16a5c",
       "sha256": "0a68496aaa08f028b2e40b98c811298048ef3af70b578a492fd1583e2563bd5f",
@@ -195,42 +181,39 @@
     },
     {
       "name": "smrd-unaligned-offset-parts.ll",
-      "path": "head-tests/smrd-unaligned-offset-parts.ll",
-      "commit": "2635e27b27d457e1f02a65d0620a5ca1cfc23da5",
-      "git_blob": "8fa55a7d37b7fa7c1989b6257d547a5184551efe",
-      "sha256": "0f2730cc6f512953929f62a8b0aa30e1fd3b7f5f07ce28845aea3981c1cfc719",
+      "commit": "62fd13e7f756d341515f216b91a43665d7213d33",
+      "git_blob": "bf5be30807e959599a189db2389a752567fb8795",
+      "sha256": "c3049197dc9e007779076d6c213ddca26277548ee35378a39598349ce98576ba",
       "runs": [
-        "llc -mtriple=amdgpu9.00 -global-isel=0 -verify-machineinstrs < %s | FileCheck %s",
-        "llc -mtriple=amdgpu9.00 -global-isel=1 -global-isel-abort=1 -verify-machineinstrs < %s | FileCheck %s",
-        "llc -mtriple=amdgpu10.30 -global-isel=0 -verify-machineinstrs < %s | FileCheck %s",
-        "llc -mtriple=amdgpu10.30 -global-isel=1 -global-isel-abort=1 -verify-machineinstrs < %s | FileCheck %s",
-        "llc -mtriple=amdgpu11.00 -global-isel=0 -verify-machineinstrs < %s | FileCheck %s",
-        "llc -mtriple=amdgpu11.00 -global-isel=1 -global-isel-abort=1 -verify-machineinstrs < %s | FileCheck %s",
-        "llc -mtriple=amdgpu12.00 -global-isel=0 -verify-machineinstrs < %s | FileCheck %s",
-        "llc -mtriple=amdgpu12.00 -global-isel=1 -global-isel-abort=1 -verify-machineinstrs < %s | FileCheck %s"
+        "llc -mtriple=amdgpu9.00 -global-isel=0 < %s | FileCheck %s --check-prefixes=GFX9-10,GFX9-10-SDAG,GFX9-SDAG",
+        "llc -mtriple=amdgpu9.00 -global-isel=1 -global-isel-abort=1 < %s | FileCheck %s --check-prefixes=GFX9-10,GFX9-10-GISEL,GFX9-GISEL",
+        "llc -mtriple=amdgpu10.30 -global-isel=0 < %s | FileCheck %s --check-prefixes=GFX9-10,GFX9-10-SDAG,GFX10-SDAG",
+        "llc -mtriple=amdgpu10.30 -global-isel=1 -global-isel-abort=1 < %s | FileCheck %s --check-prefixes=GFX9-10,GFX9-10-GISEL,GFX10-GISEL",
+        "llc -mtriple=amdgpu11.00 -global-isel=0 < %s | FileCheck %s --check-prefixes=GFX11,GFX11-SDAG",
+        "llc -mtriple=amdgpu11.00 -global-isel=1 -global-isel-abort=1 < %s | FileCheck %s --check-prefixes=GFX11,GFX11-GISEL",
+        "llc -mtriple=amdgpu12.00 -global-isel=0 < %s | FileCheck %s --check-prefixes=GFX12,GFX12-SDAG",
+        "llc -mtriple=amdgpu12.00 -global-isel=1 -global-isel-abort=1 < %s | FileCheck %s --check-prefixes=GFX12,GFX12-GISEL"
       ]
     },
     {
       "name": "smrd-widened-f16-offset.ll",
-      "path": "head-tests/smrd-widened-f16-offset.ll",
-      "commit": "2635e27b27d457e1f02a65d0620a5ca1cfc23da5",
-      "git_blob": "1017f91ec5b959dc2be76c5b6e22f544386ccd7f",
-      "sha256": "7a01cd4fc8e68241fc6f724cba2cca9791d591ebb8a768b518167188e375aa45",
+      "commit": "62fd13e7f756d341515f216b91a43665d7213d33",
+      "git_blob": "07739c4cbc529ef66439d339a74c3fa5772b9205",
+      "sha256": "98f0f34cda42093ae2752915a71054e74b0b983fc37ec7ac06019d6c7bda115d",
       "runs": [
-        "llc -mtriple=amdgpu9.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s",
-        "llc -mtriple=amdgpu9.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s",
-        "llc -mtriple=amdgpu10.30 -global-isel=0 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s",
-        "llc -mtriple=amdgpu10.30 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s",
-        "llc -mtriple=amdgpu11.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s",
-        "llc -mtriple=amdgpu11.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s",
-        "llc -mtriple=amdgpu12.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s",
-        "llc -mtriple=amdgpu12.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 -verify-machineinstrs < %s | FileCheck %s"
+        "llc -mtriple=amdgpu9.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX9-SDAG",
+        "llc -mtriple=amdgpu9.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX9-GISEL",
+        "llc -mtriple=amdgpu10.30 -global-isel=0 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX10-SDAG",
+        "llc -mtriple=amdgpu10.30 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX10-GISEL",
+        "llc -mtriple=amdgpu11.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX11-SDAG",
+        "llc -mtriple=amdgpu11.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX11-GISEL",
+        "llc -mtriple=amdgpu12.00 -global-isel=0 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX12-SDAG",
+        "llc -mtriple=amdgpu12.00 -global-isel=1 -global-isel-abort=1 -disable-separate-const-offset-from-gep=1 < %s | FileCheck %s --check-prefix=GFX12-GISEL"
       ]
     },
     {
       "name": "GlobalISel/inst-select-load-smrd.mir",
-      "path": "head-tests/GlobalISel-inst-select-load-smrd.mir",
-      "commit": "2635e27b27d457e1f02a65d0620a5ca1cfc23da5",
+      "commit": "62fd13e7f756d341515f216b91a43665d7213d33",
       "git_blob": "55c980efeae236f396e82028f9ed081f88fed4a1",
       "sha256": "32b103ffcfbd6db259413529c028b7948d7d0a0dcc1531b9793b368ab7d4b978",
       "runs": [
@@ -242,13 +225,24 @@
     },
     {
       "name": "GlobalISel/irtranslator-prefetch.ll",
-      "path": "main-source/GlobalISel-irtranslator-prefetch.ll",
       "commit": "701ca26880fde8952b1de202530eafd41baf4e65",
       "git_blob": "a507d8c599305313573c2d893513a257c0f5cf7d",
       "sha256": "2ebf9cbc89b5cd34e14f1b9367f9e74cad98287c798c6eac5d69b552dc01b324",
       "runs": [
         "llc -global-isel -mtriple=amdgpu6.00 -stop-after=ir-translator < %s | FileCheck %s"
       ]
+    },
+    {
+      "name": "divergent-as1.ll",
+      "controller_path": "controls/divergent-as1.ll",
+      "sha256": "1b3dbf5f57ff8fc78b591c45fb735f7db32dfff70f52ad7d1395ed535f87c3db",
+      "runs": [
+        "llc -mtriple=amdgpu10.30 -global-isel=0 < %s | FileCheck %s",
+        "llc -mtriple=amdgpu10.30 -global-isel=1 -global-isel-abort=1 < %s | FileCheck %s"
+      ]
     }
-  ]
+  ],
+  "start": "9878b422fbaf181fd225eba5224f6c4ed2660b71",
+  "full_diff_sha256": "6f3f43b3d6dcd95964afa3e7c7791312525afe6232edc5da1f14d9456ed63ce0",
+  "increment_sha256": "63fea7a18ed72f7793de767460c3b8b0f3bb46c74a9673b85d0c8a24d581d236"
 }
