@@ -37,6 +37,7 @@ jobs:
         run: |
           ninja -C build -j3 llc FileCheck llvm-config
           python3 check.py baseline "$BASE"
+          python3 functions.py baseline
           mkdir -p compilers
           tar -C build/bin -czf compilers/baseline.tar.gz llc FileCheck llvm-config
       - name: Build and test patch
@@ -44,6 +45,7 @@ jobs:
           git -C src checkout --detach "$PATCH"
           ninja -C build -j3 llc FileCheck llvm-config
           python3 check.py patched "$PATCH"
+          python3 functions.py patched
           tar -C build/bin -czf compilers/patched.tar.gz llc FileCheck llvm-config
       - name: Regenerate both regression fixtures with patched llc
         run: |
@@ -72,5 +74,8 @@ jobs:
           for arm in ('baseline', 'patched'):
               results = json.load(open(f'results/{arm}/results.json'))
               unexpected = [r['log'] for r in results if r['llc'] != 0 or r['check'] != r['expected_check']]
+              details = json.load(open(f'results/{arm}/functions/results.json'))
+              unexpected += [(r['run'], r['function']) for r in details
+                             if r['check'] != r['expected_check'] or not r['data_load']]
               assert not unexpected, (arm, unexpected)
           PY

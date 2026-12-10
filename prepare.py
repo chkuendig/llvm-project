@@ -18,7 +18,7 @@ assert output('rev-parse', 'HEAD').decode().strip() == m['start']
 assert output('rev-parse', 'HEAD~3').decode().strip() == m['base']
 assert hashlib.sha256(Path('revision.diff').read_bytes()).hexdigest() == m['increment_sha256']
 output('apply', '--index', '../revision.diff')
-tree = output('write-tree').decode().strip()
+tree = output('write-tree', '--missing-ok').decode().strip()
 patch = output('hash-object', '-w', '-t', 'commit', '../revision.commit').decode().strip()
 assert patch == m['head']
 assert output('rev-parse', patch + '^{tree}').decode().strip() == tree
